@@ -7,6 +7,7 @@
     <!-- Title & SEO -->
     <title>HALABA City FC - Official Club Website</title>
     <meta name="description" content="Official website of HALABA City FC (Berberewochu / በርበሬዎቹ). Latest news, fixtures, results, league standings, squad, and official supporter membership registration." />
+    <link rel="canonical" href="https://halabacitysc.com/" />
     <meta property="og:title" content="HALABA City FC - Official Club Website" />
     <meta property="og:description" content="Official website of HALABA City FC (Berberewochu / በርበሬዎቹ). Latest news, fixtures, results, league standings, squad, and official supporter membership registration." />
     <meta property="og:type" content="website" />
@@ -21,26 +22,36 @@
     <meta name="application-name" content="HALABA City FC" />
     <meta name="format-detection" content="telephone=no" />
 
-    <!-- Web App & Apple Touch Icons (Relative path for GitHub Pages subfolder support) -->
-    <link rel="manifest" href="./manifest.webmanifest" />
+    <!-- Web App & Apple Touch Icons -->
     <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
-    <link rel="apple-touch-icon" sizes="any" href="./icon.svg" />
     <link rel="icon" type="image/png" sizes="48x48" href="./favicon.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="./pwa-192x192.png" />
     <link rel="icon" type="image/svg+xml" href="./icon.svg" />
 
-    <!-- TheSportsDB CDN Preconnect for instantaneous badge rendering -->
-    <link rel="preconnect" href="https://r2.thesportsdb.com" crossorigin>
-    <link rel="dns-prefetch" href="https://r2.thesportsdb.com">
-    <link rel="preconnect" href="https://www.thesportsdb.com">
+    <!-- Preload Critical Above-the-Fold Hero & Crest Assets -->
+    <link rel="preload" as="image" href="./images/halaba_stadium_hero_mobile.webp" media="(max-width: 767px)" fetchpriority="high" />
+    <link rel="preload" as="image" href="./images/halaba_stadium_hero.webp" media="(min-width: 768px)" fetchpriority="high" />
+    <link rel="preload" as="image" href="./images/halaba-crest-260.webp" fetchpriority="high" />
 
-    <!-- Web Fonts -->
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,600;0,700;0,800;0,900;1,700&family=Inter:wght@400;500;600;700&family=Noto+Sans+Ethiopic:wght@400;600;700;800&display=swap" rel="stylesheet">
-    
-    <!-- Chapa Inline.js SDK for client-side payment processing -->
-    <script src="https://js.chapa.co/v1/inline.js" defer></script>
+    <!-- TheSportsDB CDN Preconnect for club badges -->
+    <link rel="preconnect" href="https://r2.thesportsdb.com" crossorigin />
+    <link rel="dns-prefetch" href="https://r2.thesportsdb.com" />
+
+    <!-- Non-Blocking Web Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="preload"
+      as="style"
+      href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@700;800;900&family=Inter:wght@400;500;600;700&family=Noto+Sans+Ethiopic:wght@400;600;700&display=swap"
+      onload="this.onload=null;this.rel='stylesheet'"
+    />
+    <noscript>
+      <link
+        href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@700;800;900&family=Inter:wght@400;500;600;700&family=Noto+Sans+Ethiopic:wght@400;600;700&display=swap"
+        rel="stylesheet"
+      />
+    </noscript>
   </head>
   <body class="bg-neutral-950 text-neutral-100 antialiased selection:bg-red-600 selection:text-white">
     <div id="root"></div>

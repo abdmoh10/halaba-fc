@@ -68,7 +68,11 @@ export async function onRequestGet(context: { request: Request }): Promise<Respo
             (a: any) => typeof a?.name === 'string' && a.name.toLowerCase().endsWith('.apk')
           );
 
-          if (apkAsset && apkAsset.browser_download_url) {
+          if (
+            apkAsset &&
+            typeof apkAsset.browser_download_url === 'string' &&
+            apkAsset.browser_download_url.startsWith('https://github.com/Abdmalik0/halaba-fc/releases/download/')
+          ) {
             const sizeMB = (apkAsset.size / (1024 * 1024)).toFixed(1);
             cachedApkInfo = {
               downloadUrl: apkAsset.browser_download_url,

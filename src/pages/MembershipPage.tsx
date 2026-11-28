@@ -5,6 +5,7 @@ import { useClub } from '../context/ClubContext';
 import { MembershipTier, Language } from '../types';
 import { HalabaCrest } from '../components/HalabaCrest';
 import { ChapaPaymentModal } from '../components/ChapaPaymentModal';
+import { getChapaPublicKey, isChapaTestKey } from '../utils/chapa';
 import {
   UserPlus,
   CheckCircle2,
@@ -86,50 +87,83 @@ export const MembershipPage: React.FC = () => {
     tx_ref?: string;
   } | null>(null);
 
-  // Client-side auto-verify if returning from Chapa redirect URL with tx_ref on static hosting
+  // Auto-verify if returning from Chapa redirect URL with tx_ref
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const txRefParam = params.get('tx_ref');
     const paymentCompleted = params.get('payment_completed') || params.get('status') === 'success';
 
-    if (txRefParam && paymentCompleted && !registrationResult) {
-      const pendingDataStr = localStorage.getItem(`pending_tx_${txRefParam}`);
-      if (pendingDataStr) {
-        try {
-          const pendingData = JSON.parse(pendingDataStr);
-          const randNum = Math.floor(1000 + Math.random() * 9000);
-          const referenceNumber = `HCFC-2026-M${randNum}`;
-          recordVerifiedMembership({
-            referenceNumber,
-            fullName: pendingData.fullName,
-            dateOfBirth: pendingData.dateOfBirth || '',
-            gender: pendingData.gender,
-            phone: pendingData.phone,
-            email: pendingData.email,
-            cityOrRegion: pendingData.cityOrRegion,
-            membershipType: pendingData.membershipType as MembershipTier,
-            preferredLanguage: pendingData.preferredLanguage as Language,
-            amountPaid: pendingData.amount,
-            tx_ref: txRefParam,
-          });
+    if (!txRefParam || !paymentCompleted || registrationResult) return;
 
-          setRegistrationResult({
-            referenceNumber,
-            registeredAt: new Date().toLocaleDateString(),
-            fullName: pendingData.fullName,
-            membershipType: pendingData.membershipType as MembershipTier,
-            cityOrRegion: pendingData.cityOrRegion,
-            photoUrl: pendingData.photoUrl,
-            amountPaid: pendingData.amount,
-            tx_ref: txRefParam,
-          });
+    const pendingDataStr = localStorage.getItem(`pending_tx_${txRefParam}`);
+    if (!pendingDataStr) return;
 
-          localStorage.removeItem(`pending_tx_${txRefParam}`);
-          window.history.replaceState({}, document.title, window.location.pathname);
-        } catch (e) {
-          console.warn('Failed to parse pending transaction:', e);
-        }
+    const completeFromPending = (pendingData: any, referenceNumber: string) => {
+      recordVerifiedMembership({
+        referenceNumber,
+        fullName: pendingData.fullName,
+        dateOfBirth: pendingData.dateOfBirth || '',
+        gender: pendingData.gender,
+        phone: pendingData.phone,
+        email: pendingData.email,
+        cityOrRegion: pendingData.cityOrRegion,
+        membershipType: pendingData.membershipType as MembershipTier,
+        preferredLanguage: pendingData.preferredLanguage as Language,
+        amountPaid: pendingData.amount,
+        tx_ref: txRefParam,
+      });
+
+      setRegistrationResult({
+        referenceNumber,
+        registeredAt: new Date().toLocaleDateString(),
+        fullName: pendingData.fullName,
+        membershipType: pendingData.membershipType as MembershipTier,
+        cityOrRegion: pendingData.cityOrRegion,
+        photoUrl: pendingData.photoUrl,
+        amountPaid: pendingData.amount,
+        tx_ref: txRefParam,
+      });
+
+      localStorage.removeItem(`pending_tx_${txRefParam}`);
+      window.history.replaceState({}, document.title, window.location.pathname);
+    };
+
+    try {
+      const pendingData = JSON.parse(pendingDataStr);
+      const isSandboxKey = isChapaTestKey(getChapaPublicKey());
+
+      if (isSandboxKey) {
+        const randNum = Math.floor(1000 + Math.random() * 9000);
+        completeFromPending(pendingData, `HCFC-2026-M${randNum}`);
+        return;
       }
+
+      let cancelled = false;
+      fetch('/api/verify-payment', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tx_ref: txRefParam }),
+      })
+        .then((res) => res.json())
+        .then((data) => {
+          if (cancelled) return;
+          if (data?.verified) {
+            const refNum =
+              typeof data.referenceNumber === 'string' && data.referenceNumber
+                ? data.referenceNumber
+                : `HCFC-2026-M${Math.floor(1000 + Math.random() * 9000)}`;
+            completeFromPending(pendingData, refNum);
+          }
+        })
+        .catch((err) => {
+          console.warn('Failed to verify Chapa return transaction:', err);
+        });
+
+      return () => {
+        cancelled = true;
+      };
+    } catch (e) {
+      console.warn('Failed to parse pending transaction:', e);
     }
   }, [registrationResult, recordVerifiedMembership]);
 

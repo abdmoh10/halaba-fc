@@ -11,6 +11,7 @@ import {
   nowIso,
   parseRequestJson,
   safeJsonParse,
+  sanitizeHttpUrl,
 } from '../../../cf-lib/d1';
 import { requireAdminAuth } from '../../../cf-lib/firebaseAuth';
 
@@ -67,6 +68,16 @@ function sanitizeJsonObject<T extends Record<string, unknown>>(raw: unknown, fal
   return fallback;
 }
 
+function sanitizeSocialUrls(raw: unknown): typeof DEFAULT_SOCIALS {
+  const merged = sanitizeJsonObject(raw, DEFAULT_SOCIALS);
+  return {
+    facebook: sanitizeHttpUrl(merged.facebook, 512) || DEFAULT_SOCIALS.facebook,
+    telegram: sanitizeHttpUrl(merged.telegram, 512) || DEFAULT_SOCIALS.telegram,
+    youtube: sanitizeHttpUrl(merged.youtube, 512) || DEFAULT_SOCIALS.youtube,
+    twitter: sanitizeHttpUrl(merged.twitter, 512) || DEFAULT_SOCIALS.twitter,
+  };
+}
+
 export function mapSettingsRow(row: ClubSettingsRow | Record<string, unknown>) {
   return {
     id: String(row.id || CLUB_SETTINGS_ID),
@@ -77,7 +88,7 @@ export function mapSettingsRow(row: ClubSettingsRow | Record<string, unknown>) {
     stadium: sanitizeJsonObject(row.stadium_json, DEFAULT_STADIUM),
     colors: sanitizeJsonObject(row.colors_json, DEFAULT_COLORS),
     contact: sanitizeJsonObject(row.contact_json, DEFAULT_CONTACT),
-    socials: sanitizeJsonObject(row.socials_json, DEFAULT_SOCIALS),
+    socials: sanitizeSocialUrls(row.socials_json),
     ...(row.updated_at ? { updatedAt: String(row.updated_at) } : {}),
   };
 }
@@ -157,7 +168,7 @@ async function handleSave(context: PagesContext) {
     const stadium = sanitizeJsonObject(body.stadium ?? body.stadium_json, DEFAULT_STADIUM);
     const colors = sanitizeJsonObject(body.colors ?? body.colors_json, DEFAULT_COLORS);
     const contact = sanitizeJsonObject(body.contact ?? body.contact_json, DEFAULT_CONTACT);
-    const socials = sanitizeJsonObject(body.socials ?? body.socials_json, DEFAULT_SOCIALS);
+    const socials = sanitizeSocialUrls(body.socials ?? body.socials_json);
     const timestamp = nowIso();
 
     await db

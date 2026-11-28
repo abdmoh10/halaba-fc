@@ -11,6 +11,7 @@ import {
   ShieldCheck,
   Send
 } from 'lucide-react';
+import { getSafeExternalUrl } from '../utils/url';
 
 export const Footer: React.FC = () => {
   const { t, language, setCurrentPage, clubInfo } = useClub();
@@ -26,6 +27,10 @@ export const Footer: React.FC = () => {
   const officeHours = language === 'am'
     ? 'ከሰኞ - አርብ፡ 2:30 ጥዋት - 11:30 ከሰዓት (በጨዋታ ቀናት፡ 1:00 ጥዋት - 1:00 ምሽት)'
     : clubInfo.contact.hours;
+
+  const telegramUrl = getSafeExternalUrl(clubInfo.socials.telegram);
+  const facebookUrl = getSafeExternalUrl(clubInfo.socials.facebook);
+  const youtubeUrl = getSafeExternalUrl(clubInfo.socials.youtube);
 
   return (
     <footer className="bg-neutral-950 text-neutral-300 border-t border-neutral-800">
@@ -43,9 +48,9 @@ export const Footer: React.FC = () => {
             <div className="flex items-center gap-3">
               <HalabaCrest size={56} showGlow />
               <div>
-                <h3 className="font-sports font-black text-2xl tracking-wider text-white uppercase">
+                <h2 className="font-sports font-black text-2xl tracking-wider text-white uppercase">
                   {language === 'am' ? 'ሀላባ ከተማ እግርኳስ ክለብ' : 'HALABA CITY FC'}
-                </h3>
+                </h2>
                 <p className="text-xs font-semibold text-emerald-400">
                   {clubInfo.nickname.am} • Berberewochu
                 </p>
@@ -69,9 +74,9 @@ export const Footer: React.FC = () => {
 
           {/* Col 2: Quick Links */}
           <div className="space-y-3">
-            <h4 className="font-sports font-bold text-lg text-white uppercase tracking-wider border-b border-neutral-800 pb-2">
+            <h3 className="font-sports font-bold text-lg text-white uppercase tracking-wider border-b border-neutral-800 pb-2">
               {t.quickLinks}
-            </h4>
+            </h3>
             <ul className="space-y-2 text-sm">
               <li>
                 <button
@@ -141,9 +146,9 @@ export const Footer: React.FC = () => {
 
           {/* Col 3: Stadium & Contact */}
           <div className="space-y-3">
-            <h4 className="font-sports font-bold text-lg text-white uppercase tracking-wider border-b border-neutral-800 pb-2">
+            <h3 className="font-sports font-bold text-lg text-white uppercase tracking-wider border-b border-neutral-800 pb-2">
               {t.footerOfficeStadium}
-            </h4>
+            </h3>
             <div className="space-y-2.5 text-xs sm:text-sm text-neutral-400">
               <div className="flex items-start gap-2.5">
                 <MapPin className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
@@ -166,53 +171,59 @@ export const Footer: React.FC = () => {
 
           {/* Col 4: Community & Socials */}
           <div className="space-y-3">
-            <h4 className="font-sports font-bold text-lg text-white uppercase tracking-wider border-b border-neutral-800 pb-2">
+            <h3 className="font-sports font-bold text-lg text-white uppercase tracking-wider border-b border-neutral-800 pb-2">
               {t.socialMedia}
-            </h4>
+            </h3>
             <p className="text-xs text-neutral-400">
               {language === 'am'
                 ? 'አዳዲስ ዜናዎችንና ቪዲዮዎችን ለማግኘት ይፋዊ የሀላባ ከተማ የዲጂታል ገጾችን ይቀላቀሉ።'
                 : 'Join the official digital channels of Halaba City FC for breaking news and videos.'}
             </p>
             <div className="flex flex-col gap-2 pt-1">
-              <a
-                href={clubInfo.socials.telegram}
-                target="_blank"
-                rel="noreferrer"
-                className="flex items-center justify-between px-3 py-2 rounded-lg bg-neutral-900 hover:bg-neutral-800 text-neutral-200 hover:text-white border border-neutral-800 transition-colors text-xs font-medium"
-              >
-                <span className="flex items-center gap-2">
-                  <Send className="w-3.5 h-3.5 text-sky-400" />
-                  {t.officialTelegram}
-                </span>
-                <ExternalLink className="w-3 h-3 text-neutral-500" />
-              </a>
+              {telegramUrl && (
+                <a
+                  href={telegramUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center justify-between px-3 py-2 rounded-lg bg-neutral-900 hover:bg-neutral-800 text-neutral-200 hover:text-white border border-neutral-800 transition-colors text-xs font-medium"
+                >
+                  <span className="flex items-center gap-2">
+                    <Send className="w-3.5 h-3.5 text-sky-400" />
+                    {t.officialTelegram}
+                  </span>
+                  <ExternalLink className="w-3 h-3 text-neutral-500" />
+                </a>
+              )}
 
-              <a
-                href={clubInfo.socials.facebook}
-                target="_blank"
-                rel="noreferrer"
-                className="flex items-center justify-between px-3 py-2 rounded-lg bg-neutral-900 hover:bg-neutral-800 text-neutral-200 hover:text-white border border-neutral-800 transition-colors text-xs font-medium"
-              >
-                <span className="flex items-center gap-2">
-                  <span className="w-3.5 h-3.5 font-bold text-blue-500 flex items-center justify-center">f</span>
-                  {t.facebookPage}
-                </span>
-                <ExternalLink className="w-3 h-3 text-neutral-500" />
-              </a>
+              {facebookUrl && (
+                <a
+                  href={facebookUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center justify-between px-3 py-2 rounded-lg bg-neutral-900 hover:bg-neutral-800 text-neutral-200 hover:text-white border border-neutral-800 transition-colors text-xs font-medium"
+                >
+                  <span className="flex items-center gap-2">
+                    <span className="w-3.5 h-3.5 font-bold text-blue-500 flex items-center justify-center">f</span>
+                    {t.facebookPage}
+                  </span>
+                  <ExternalLink className="w-3 h-3 text-neutral-500" />
+                </a>
+              )}
 
-              <a
-                href={clubInfo.socials.youtube}
-                target="_blank"
-                rel="noreferrer"
-                className="flex items-center justify-between px-3 py-2 rounded-lg bg-neutral-900 hover:bg-neutral-800 text-neutral-200 hover:text-white border border-neutral-800 transition-colors text-xs font-medium"
-              >
-                <span className="flex items-center gap-2">
-                  <span className="w-3.5 h-3.5 font-bold text-red-500 flex items-center justify-center">▶</span>
-                  {t.youtubeHighlights}
-                </span>
-                <ExternalLink className="w-3 h-3 text-neutral-500" />
-              </a>
+              {youtubeUrl && (
+                <a
+                  href={youtubeUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center justify-between px-3 py-2 rounded-lg bg-neutral-900 hover:bg-neutral-800 text-neutral-200 hover:text-white border border-neutral-800 transition-colors text-xs font-medium"
+                >
+                  <span className="flex items-center gap-2">
+                    <span className="w-3.5 h-3.5 font-bold text-red-500 flex items-center justify-center">▶</span>
+                    {t.youtubeHighlights}
+                  </span>
+                  <ExternalLink className="w-3 h-3 text-neutral-500" />
+                </a>
+              )}
             </div>
           </div>
         </div>
@@ -233,9 +244,9 @@ export const Footer: React.FC = () => {
         </div>
 
         {/* Bottom copyright */}
-        <div className="mt-6 pt-6 border-t border-neutral-900 flex flex-col sm:flex-row items-center justify-between text-xs text-neutral-500 gap-3">
+        <div className="mt-6 pt-6 border-t border-neutral-900 flex flex-col sm:flex-row items-center justify-between text-xs text-neutral-400 gap-3">
           <p>© {new Date().getFullYear()} HALABA City Football Club (ሀላባ ከተማ እግርኳስ ክለብ). {t.footerRights}</p>
-          <p className="text-neutral-500">
+          <p className="text-neutral-400">
             {t.halabaKulitoMotto}
           </p>
         </div>

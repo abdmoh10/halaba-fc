@@ -40,16 +40,34 @@ export interface PaymentInitializationParams {
   customPublicKey?: string;
 }
 
-// Get the configured Chapa Public Key (from env or localStorage or test fallback)
+export const isChapaTestKey = (key?: string | null): boolean => {
+  return typeof key === 'string' && key.trim().startsWith('CHAPUBK_TEST-');
+};
+
+export const hasConfiguredLiveChapaKey = (): boolean => {
+  const envKey = typeof import.meta.env.VITE_CHAPA_PUBLIC_KEY === 'string'
+    ? import.meta.env.VITE_CHAPA_PUBLIC_KEY.trim()
+    : '';
+  return envKey.startsWith('CHAPUBK') && !isChapaTestKey(envKey);
+};
+
+// Get the configured Chapa Public Key (live build env takes strict precedence over localStorage)
 export const getChapaPublicKey = (): string => {
+  const envKey = typeof import.meta.env.VITE_CHAPA_PUBLIC_KEY === 'string'
+    ? import.meta.env.VITE_CHAPA_PUBLIC_KEY.trim()
+    : '';
+
+  if (envKey.startsWith('CHAPUBK') && !isChapaTestKey(envKey)) {
+    return envKey;
+  }
+
   const customKey = localStorage.getItem('halaba_chapa_public_key');
   if (customKey && customKey.trim().startsWith('CHAPUBK')) {
     return customKey.trim();
   }
 
-  const envKey = import.meta.env.VITE_CHAPA_PUBLIC_KEY;
-  if (envKey && envKey.trim().startsWith('CHAPUBK')) {
-    return envKey.trim();
+  if (envKey.startsWith('CHAPUBK')) {
+    return envKey;
   }
 
   // Fallback public test key for Chapa sandbox

@@ -128,26 +128,44 @@ service cloud.firestore {
     }
 
     // Official Shop Orders
-    // - Visitors can place orders with PENDING status
+    // - Visitors can place orders with PENDING status and valid customer/amount fields
     // - Only administrators can inspect customer orders or modify delivery status
     match /shopOrders/{orderId} {
       allow read: if isAdmin();
-      allow create: if request.resource.data.status == 'PENDING';
+      allow create: if isAdmin() || (
+        request.resource.data.status == 'PENDING' &&
+        request.resource.data.fullName is string &&
+        request.resource.data.fullName.size() > 0 &&
+        request.resource.data.amount is number &&
+        request.resource.data.amount > 0
+      );
       allow update, delete: if isAdmin();
     }
 
     match /orders/{orderId} {
       allow read: if isAdmin();
-      allow create: if request.resource.data.status == 'PENDING';
+      allow create: if isAdmin() || (
+        request.resource.data.status == 'PENDING' &&
+        request.resource.data.fullName is string &&
+        request.resource.data.fullName.size() > 0 &&
+        request.resource.data.amount is number &&
+        request.resource.data.amount > 0
+      );
       allow update, delete: if isAdmin();
     }
 
     // Supporter Donations Ledger
-    // - Visitors can submit donations
+    // - Visitors can submit pending donations with valid donor/amount fields
     // - Only administrators can read the private transaction ledger
     match /donations/{donationId} {
       allow read: if isAdmin();
-      allow create: if true;
+      allow create: if isAdmin() || (
+        request.resource.data.status == 'PENDING' &&
+        request.resource.data.fullName is string &&
+        request.resource.data.fullName.size() > 0 &&
+        request.resource.data.amount is number &&
+        request.resource.data.amount > 0
+      );
       allow update, delete: if isAdmin();
     }
 

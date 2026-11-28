@@ -25,6 +25,7 @@ import {
   Database,
 } from 'lucide-react';
 import { NetVibeSvgEmblem } from '../NetVibeLogo';
+import { getSafeExternalUrl, getSafeImageUrl } from '../../utils/url';
 
 /**
  * Compresses & resizes uploaded poster image using HTML Canvas
@@ -184,6 +185,22 @@ export const SponsorManager: React.FC = () => {
       return;
     }
 
+    const safeImage = getSafeImageUrl(imageUrl);
+    if (!safeImage) {
+      setUploadError('Please provide a valid image URL (https://, http://, /..., or uploaded image file).');
+      return;
+    }
+
+    let safeWebsite: string | undefined;
+    if (websiteUrl.trim()) {
+      const sanitizedSite = getSafeExternalUrl(websiteUrl);
+      if (!sanitizedSite) {
+        setUploadError('Website URL must be a valid https:// or http:// link.');
+        return;
+      }
+      safeWebsite = sanitizedSite;
+    }
+
     setIsSavingToFirestore(true);
     setUploadError(null);
 
@@ -194,8 +211,8 @@ export const SponsorManager: React.FC = () => {
           nameAm: nameAm.trim() || undefined,
           tier: tier.trim(),
           tierAm: tierAm.trim() || undefined,
-          imageUrl: imageUrl.trim(),
-          websiteUrl: websiteUrl.trim() || undefined,
+          imageUrl: safeImage,
+          websiteUrl: safeWebsite,
           description: description.trim() || undefined,
           descriptionAm: descriptionAm.trim() || undefined,
           active,
@@ -207,8 +224,8 @@ export const SponsorManager: React.FC = () => {
           nameAm: nameAm.trim() || undefined,
           tier: tier.trim(),
           tierAm: tierAm.trim() || undefined,
-          imageUrl: imageUrl.trim(),
-          websiteUrl: websiteUrl.trim() || undefined,
+          imageUrl: safeImage,
+          websiteUrl: safeWebsite,
           description: description.trim() || undefined,
           descriptionAm: descriptionAm.trim() || undefined,
           active,
@@ -369,6 +386,8 @@ export const SponsorManager: React.FC = () => {
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {sortedSponsors.map((s, idx) => {
           const isNetVibe = s.id.includes('netvibe') || s.name.toLowerCase().includes('netvibe');
+          const safeSponsorThumb = getSafeImageUrl(s.imageUrl);
+          const safeSponsorSite = getSafeExternalUrl(s.websiteUrl);
           return (
             <div
               key={s.id}
@@ -384,9 +403,9 @@ export const SponsorManager: React.FC = () => {
                   <div className="flex items-center gap-3 min-w-0">
                     {/* Poster Thumbnail */}
                     <div className="w-20 h-16 rounded-xl bg-neutral-900 border border-neutral-800 p-1 flex items-center justify-center shrink-0 overflow-hidden relative">
-                      {s.imageUrl ? (
+                      {safeSponsorThumb ? (
                         <img
-                          src={s.imageUrl}
+                          src={safeSponsorThumb}
                           alt={s.name}
                           className="max-h-full max-w-full object-contain"
                           onError={(e) => {
@@ -447,14 +466,14 @@ export const SponsorManager: React.FC = () => {
                   </p>
                 )}
 
-                {s.websiteUrl && (
+                {safeSponsorSite && (
                   <a
-                    href={s.websiteUrl}
+                    href={safeSponsorSite}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="text-xxs text-amber-400 hover:text-amber-300 inline-flex items-center gap-1 transition-colors"
                   >
-                    <span className="truncate max-w-[240px]">{s.websiteUrl}</span>
+                    <span className="truncate max-w-[240px]">{safeSponsorSite}</span>
                     <ExternalLink className="w-2.5 h-2.5" />
                   </a>
                 )}
@@ -663,12 +682,12 @@ export const SponsorManager: React.FC = () => {
                 </label>
 
                 {/* Live Poster Image Preview */}
-                {imageUrl && (
+                {getSafeImageUrl(imageUrl) && (
                   <div className="p-3 bg-neutral-950 rounded-2xl border border-neutral-800 flex items-center justify-between gap-4">
                     <div className="flex items-center gap-3 min-w-0">
                       <div className="w-20 h-16 rounded-xl bg-neutral-900 border border-neutral-700 p-1 flex items-center justify-center shrink-0 overflow-hidden">
                         <img
-                          src={imageUrl}
+                          src={getSafeImageUrl(imageUrl) || ''}
                           alt="Poster preview"
                           className="max-h-full max-w-full object-contain"
                         />

@@ -8,6 +8,7 @@ import {
   AlertCircle,
   Sparkles,
 } from 'lucide-react';
+import { getSafeCheckoutRedirectUrl } from '../utils/url';
 
 export const DonationModal: React.FC = () => {
   const { t, language, isDonationModalOpen, closeDonationModal, recordDonation } = useClub();
@@ -38,6 +39,7 @@ export const DonationModal: React.FC = () => {
   const [sandboxTx, setSandboxTx] = useState<{
     txRef: string;
     amount: number;
+    verifyToken?: string;
   } | null>(null);
 
   if (!isDonationModalOpen) return null;
@@ -102,16 +104,33 @@ export const DonationModal: React.FC = () => {
         throw new Error(data.error || (language === 'am' ? 'በቻፓ በኩል ልገሳ ማስጀመር አልተቻለም' : 'Failed to initialize donation with Chapa'));
       }
 
-      // If live Chapa URL provided, redirect to Chapa checkout
+      // If live Chapa URL provided, validate domain and redirect to Chapa checkout
       if (data.checkout_url && !data.isSandbox && !data.checkout_url.includes('chapa_modal')) {
-        window.location.href = data.checkout_url;
+        const safeRedirectUrl = getSafeCheckoutRedirectUrl(data.checkout_url);
+        if (!safeRedirectUrl) {
+          throw new Error(
+            language === 'am'
+              ? 'ልክ ያልሆነ የክፍያ መግቢያ አድራሻ ተገኝቷል።'
+              : 'Untrusted payment checkout URL returned by server.'
+          );
+        }
+        window.location.href = safeRedirectUrl;
         return;
       }
 
-      // If in sandbox mode or test environment, show instant simulator
+      if (!data.isSandbox) {
+        throw new Error(
+          language === 'am'
+            ? 'የቻፓ የክፍያ መስኮት አድራሻ አልተገኘም።'
+            : 'Checkout URL was not provided by the payment gateway.'
+        );
+      }
+
+      // If in sandbox mode, show instant simulator with server-issued token
       setSandboxTx({
         txRef: data.tx_ref || txRef,
         amount: currentAmount,
+        verifyToken: typeof data.verify_token === 'string' ? data.verify_token : undefined,
       });
       setIsSubmitting(false);
     } catch (err: any) {
@@ -124,6 +143,7 @@ export const DonationModal: React.FC = () => {
   const handleCompleteSandboxPayment = async () => {
     if (!sandboxTx) return;
     setIsSubmitting(true);
+    setErrorMsg(null);
 
     try {
       const res = await fetch('/api/complete-sandbox-payment', {
@@ -132,60 +152,53 @@ export const DonationModal: React.FC = () => {
         body: JSON.stringify({
           tx_ref: sandboxTx.txRef,
           method: 'Telebirr',
+          verify_token: sandboxTx.verifyToken,
         }),
       });
 
       const data = await res.json();
-      if (data.verified && data.donation) {
-        recordDonation({
-          id: `don-${Date.now()}`,
-          donationNumber: data.donation.donationNumber,
-          fullName: data.donation.fullName,
-          email: data.donation.email,
-          phone: data.donation.phone,
-          amount: data.donation.amount,
-          purpose: data.donation.purpose,
-          tx_ref: data.donation.tx_ref,
-          createdAt: new Date().toISOString(),
-          status: 'COMPLETED',
-          verifiedAt: data.donation.verifiedAt,
-        });
-
-        setVerifiedDonation({
-          donationNumber: data.donation.donationNumber,
-          amount: data.donation.amount,
-          fullName: data.donation.fullName,
-          purpose: data.donation.purpose,
-          date: new Date().toLocaleDateString(),
-        });
+      if (!res.ok || !data.verified || !data.donation) {
+        throw new Error(
+          data.error ||
+            (language === 'am'
+              ? 'ልገሳውን ማረጋገጥ አልተቻለም። እባክዎ እንደገና ይሞክሩ።'
+              : 'Donation payment could not be verified on the server.')
+        );
       }
-    } catch (err) {
-      console.error('Sandbox donation verification note:', err);
-      // Fallback
-      const randDon = `DON-${Date.now().toString().slice(-6)}`;
+
       recordDonation({
         id: `don-${Date.now()}`,
-        donationNumber: randDon,
-        fullName: fullName.trim(),
-        email: email.trim() || undefined,
-        phone: phone.trim(),
-        amount: currentAmount,
-        purpose,
-        tx_ref: sandboxTx.txRef,
+        donationNumber: data.donation.donationNumber,
+        fullName: data.donation.fullName,
+        email: data.donation.email,
+        phone: data.donation.phone,
+        amount: data.donation.amount,
+        purpose: data.donation.purpose,
+        tx_ref: data.donation.tx_ref,
         createdAt: new Date().toISOString(),
         status: 'COMPLETED',
+        verifiedAt: data.donation.verifiedAt,
       });
 
       setVerifiedDonation({
-        donationNumber: randDon,
-        amount: currentAmount,
-        fullName: fullName.trim(),
-        purpose,
+        donationNumber: data.donation.donationNumber,
+        amount: data.donation.amount,
+        fullName: data.donation.fullName,
+        purpose: data.donation.purpose,
         date: new Date().toLocaleDateString(),
       });
+      setSandboxTx(null);
+    } catch (err: any) {
+      console.error('Sandbox donation verification note:', err);
+      setErrorMsg(
+        err?.message ||
+          (language === 'am'
+            ? 'ልገሳውን ማረጋገጥ አልተቻለም። እባክዎ እንደገና ይሞክሩ።'
+            : 'Unable to verify donation payment. Please try again.')
+      );
+      setSandboxTx(null);
     } finally {
       setIsSubmitting(false);
-      setSandboxTx(null);
     }
   };
 

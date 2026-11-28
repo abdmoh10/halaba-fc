@@ -118,6 +118,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenInstallModal, isInstalled 
           <button
             onClick={() => handleNavClick('home')}
             className="flex items-center gap-2.5 group text-left focus:outline-none shrink-0"
+            aria-label="HALABA City FC Home"
           >
             <HalabaCrest size={44} showGlow />
             <div className="flex flex-col shrink-0 min-w-max">

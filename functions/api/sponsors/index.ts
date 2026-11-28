@@ -12,6 +12,8 @@ import {
   jsonResponse,
   nowIso,
   parseRequestJson,
+  sanitizeHttpUrl,
+  sanitizeImageUrl,
   toDbBool,
 } from '../../../cf-lib/d1';
 import { requireAdminAuth } from '../../../cf-lib/firebaseAuth';
@@ -34,6 +36,7 @@ export interface SponsorRow {
 }
 
 export function mapSponsorRow(row: SponsorRow) {
+  const safeWebsiteUrl = row.website_url ? sanitizeHttpUrl(row.website_url, 512) || undefined : undefined;
   return {
     id: row.id,
     name: row.name || 'Sponsor',
@@ -42,7 +45,7 @@ export function mapSponsorRow(row: SponsorRow) {
     tier: row.tier || 'Official Partner',
     ...(row.tier_am ? { tierAm: row.tier_am } : {}),
     imageUrl: row.image_url || '',
-    ...(row.website_url ? { websiteUrl: row.website_url } : {}),
+    ...(safeWebsiteUrl ? { websiteUrl: safeWebsiteUrl } : {}),
     ...(row.description ? { description: row.description } : {}),
     ...(row.description_am ? { descriptionAm: row.description_am } : {}),
     active: fromDbBool(row.active, true),
@@ -63,9 +66,19 @@ function validateSponsorPayload(input: Record<string, unknown>, fallbackOrder = 
     return { ok: false as const, error: 'Sponsor name is required.' };
   }
 
-  const imageUrl = cleanString(input.imageUrl, 900000);
+  const imageUrl = sanitizeImageUrl(input.imageUrl, 900000);
   if (!imageUrl) {
-    return { ok: false as const, error: 'Sponsor imageUrl is required.' };
+    return { ok: false as const, error: 'A valid sponsor imageUrl (https://, http://, /, or PNG/JPEG data URL) is required.' };
+  }
+
+  const rawWebsite = cleanString(input.websiteUrl, 512);
+  let safeWebsiteUrl = '';
+  if (rawWebsite) {
+    const validatedWebsite = sanitizeHttpUrl(rawWebsite, 512);
+    if (!validatedWebsite) {
+      return { ok: false as const, error: 'Sponsor websiteUrl must be a valid http:// or https:// URL.' };
+    }
+    safeWebsiteUrl = validatedWebsite;
   }
 
   const orderNum =
@@ -83,7 +96,7 @@ function validateSponsorPayload(input: Record<string, unknown>, fallbackOrder = 
       tier: cleanString(input.tier, 160) || 'Official Partner',
       tier_am: cleanString(input.tierAm, 160) || '',
       image_url: imageUrl,
-      website_url: cleanString(input.websiteUrl, 512) || '',
+      website_url: safeWebsiteUrl,
       description: cleanString(input.description, 2000) || '',
       description_am: cleanString(input.descriptionAm, 2000) || '',
       active: input.active !== undefined ? toDbBool(input.active) : 1,

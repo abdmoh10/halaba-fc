@@ -55,6 +55,7 @@ import {
   Award,
 } from 'lucide-react';
 import { SponsorManager } from '../components/admin/SponsorManager';
+import { getSafeImageUrl } from '../utils/url';
 
 export const AdminPage: React.FC = () => {
   const {
@@ -497,6 +498,14 @@ export const AdminPage: React.FC = () => {
     e.preventDefault();
     if (!newsTitleEn.trim()) return;
 
+    const safeNewsImg = newsImageUrl.trim()
+      ? getSafeImageUrl(newsImageUrl)
+      : ClubImages.newsCoachInterview;
+    if (!safeNewsImg) {
+      showAdminFeedback('News image URL must use https://, http://, /..., or an uploaded image.', 'error');
+      return;
+    }
+
     try {
       if (editingArticleId) {
         await updateNewsArticle(editingArticleId, {
@@ -504,7 +513,7 @@ export const AdminPage: React.FC = () => {
           summary: { en: newsSummaryEn, am: newsSummaryAm || newsSummaryEn, om: newsSummaryOm || newsSummaryEn },
           content: { en: newsContentEn, am: newsContentEn, om: newsContentEn },
           category: newsCategory,
-          imageUrl: newsImageUrl || ClubImages.newsCoachInterview,
+          imageUrl: safeNewsImg,
         });
       } else {
         await addNewsArticle({
@@ -514,7 +523,7 @@ export const AdminPage: React.FC = () => {
           category: newsCategory,
           date: new Date().toISOString().slice(0, 10),
           author: 'Club Administration',
-          imageUrl: newsImageUrl || ClubImages.newsCoachInterview,
+          imageUrl: safeNewsImg,
           readTime: '3 min read',
         });
       }
@@ -677,6 +686,14 @@ export const AdminPage: React.FC = () => {
     setIsSavingShopToFirestore(true);
     setShopUploadError(null);
 
+    const defaultShopImg = 'https://images.unsplash.com/photo-1577212017184-80cc0da11082?auto=format&fit=crop&w=800&q=80';
+    const safeShopImg = shopImageUrl.trim() ? getSafeImageUrl(shopImageUrl) : defaultShopImg;
+    if (!safeShopImg) {
+      setShopUploadError('Product image URL must use https://, http://, /..., or an uploaded image.');
+      setIsSavingShopToFirestore(false);
+      return;
+    }
+
     const payload = {
       name: {
         en: shopNameEn.trim(),
@@ -689,7 +706,7 @@ export const AdminPage: React.FC = () => {
         om: shopDescOm.trim() || shopDescEn.trim(),
       },
       price: Number(shopPrice) || 1000,
-      imageUrl: shopImageUrl.trim() || 'https://images.unsplash.com/photo-1577212017184-80cc0da11082?auto=format&fit=crop&w=800&q=80',
+      imageUrl: safeShopImg,
       availableSizes: shopSizes.length > 0 ? shopSizes : ['S', 'M', 'L', 'XL'],
       category: shopCategory,
       inStock: shopInStock,
@@ -3025,11 +3042,11 @@ export const AdminPage: React.FC = () => {
                 </div>
 
                 {/* Attached Image Preview */}
-                {newsImageUrl && (
+                {getSafeImageUrl(newsImageUrl) && (
                   <div className="mt-2.5 p-2.5 bg-neutral-950 rounded-xl border border-neutral-800 flex items-center justify-between gap-3 animate-in fade-in">
                     <div className="flex items-center gap-3 min-w-0">
                       <img
-                        src={newsImageUrl}
+                        src={getSafeImageUrl(newsImageUrl) || ''}
                         alt="Preview"
                         className="w-14 h-11 object-cover rounded-lg border border-neutral-700 shrink-0"
                         onError={(e) => {
@@ -3531,11 +3548,11 @@ export const AdminPage: React.FC = () => {
                 </div>
 
                 {/* Attached Image Preview */}
-                {shopImageUrl && (
+                {getSafeImageUrl(shopImageUrl) && (
                   <div className="mt-2.5 p-3 bg-neutral-950 rounded-2xl border border-neutral-800 flex items-center justify-between gap-3 animate-in fade-in">
                     <div className="flex items-center gap-3 min-w-0">
                       <img
-                        src={shopImageUrl}
+                        src={getSafeImageUrl(shopImageUrl) || ''}
                         alt="Product preview"
                         className="w-14 h-14 object-cover rounded-xl border border-neutral-700 shrink-0 bg-neutral-900"
                         onError={(e) => {

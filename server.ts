@@ -1,5 +1,6 @@
-import express, { Request, Response } from 'express';
+import express, { NextFunction, Request, Response } from 'express';
 import cors from 'cors';
+import crypto from 'node:crypto';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
@@ -9,6 +10,7 @@ import {
   parseSportsDbMatchStatus,
   resolveAuthoritativeEplVenue,
 } from './cf-lib/sportsdb';
+import { isAuthorizedClubAdmin, verifyFirebaseIdToken } from './cf-lib/firebaseAuth';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -46,11 +48,104 @@ interface PendingTransaction {
   createdAt: string;
   verifiedAt?: string;
   isSandbox: boolean;
+  verifyToken: string;
   chapaData?: any;
 }
 
+const MAX_PENDING_TRANSACTIONS = 5000;
+
 // In-memory registry of transactions
 const pendingTransactions = new Map<string, PendingTransaction>();
+
+function storePendingTransaction(txRef: string, record: PendingTransaction): void {
+  if (pendingTransactions.size >= MAX_PENDING_TRANSACTIONS) {
+    const oldestKey = pendingTransactions.keys().next().value;
+    if (oldestKey) {
+      pendingTransactions.delete(oldestKey);
+    }
+  }
+  pendingTransactions.set(txRef, record);
+}
+
+function safeTokenMatch(provided: unknown, expected: string): boolean {
+  if (typeof provided !== 'string' || !provided || !expected) return false;
+  const a = Buffer.from(provided, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+const ALLOWED_CORS_ORIGIN_PATTERNS: RegExp[] = [
+  /^https:\/\/([a-z0-9-]+\.)?halaba-fc\.pages\.dev$/i,
+  /^https:\/\/halaba-fc\.pages\.dev$/i,
+  /^https:\/\/abdmalik0\.github\.io$/i,
+  /^https?:\/\/localhost(:\d+)?$/i,
+  /^https?:\/\/127\.0\.0\.1(:\d+)?$/i,
+  /^capacitor:\/\/localhost$/i,
+  /^ionic:\/\/localhost$/i,
+  /^https:\/\/[a-z0-9-]+\.europe-west2\.run\.app$/i,
+  /^https:\/\/ais-(?:dev|pre)-[a-z0-9-]+\.[a-z0-9-]+\.run\.app$/i,
+];
+
+function isAllowedCorsOrigin(origin?: string): boolean {
+  if (!origin) return true;
+  return ALLOWED_CORS_ORIGIN_PATTERNS.some((pattern) => pattern.test(origin));
+}
+
+function resolveSafeCallbackBaseUrl(req: Request, port: number): string {
+  const configuredBase = process.env.PUBLIC_BASE_URL?.trim().replace(/\/+$/, '');
+  if (configuredBase && /^https?:\/\/[a-z0-9.-]+(:\d+)?$/i.test(configuredBase)) {
+    return configuredBase;
+  }
+
+  const rawHost = String(req.get('host') || '').trim();
+  const isAllowedHost =
+    /^(?:localhost|127\.0\.0\.1)(?::\d{1,5})?$/i.test(rawHost) ||
+    /^(?:[a-z0-9-]+\.)?halaba-fc\.pages\.dev$/i.test(rawHost) ||
+    /^ais-(?:dev|pre)-[a-z0-9-]+\.[a-z0-9-]+\.run\.app$/i.test(rawHost);
+
+  if (!isAllowedHost) {
+    return `http://localhost:${port}`;
+  }
+
+  const isLocal = /^(?:localhost|127\.0\.0\.1)/i.test(rawHost);
+  const proto = isLocal && req.headers['x-forwarded-proto'] !== 'https' ? 'http' : 'https';
+  return `${proto}://${rawHost}`;
+}
+
+async function isAdminBearerRequest(req: Request): Promise<{ ok: boolean; status: number; error?: string }> {
+  const authHeader = req.headers.authorization;
+  if (!authHeader) {
+    return { ok: false, status: 401, error: 'Authentication required. Missing Authorization header.' };
+  }
+  const match = authHeader.match(/^Bearer\s+(\S+)$/i);
+  if (!match) {
+    return { ok: false, status: 401, error: 'Invalid Authorization header format.' };
+  }
+  try {
+    const verified = await verifyFirebaseIdToken(match[1]);
+    if (!verified.ok || !verified.user) {
+      return { ok: false, status: 401, error: verified.reason || 'Invalid Firebase ID token.' };
+    }
+    if (!isAuthorizedClubAdmin(verified.user)) {
+      return { ok: false, status: 403, error: 'Forbidden: Administrator privileges are required.' };
+    }
+    return { ok: true, status: 200 };
+  } catch {
+    return { ok: false, status: 401, error: 'Token verification failed.' };
+  }
+}
+
+async function requireExpressAdminAuth(req: Request, res: Response, next: NextFunction) {
+  const result = await isAdminBearerRequest(req);
+  if (!result.ok) {
+    return res.status(result.status).json({
+      success: false,
+      error: result.error,
+    });
+  }
+  return next();
+}
 
 // Parse command-line flags (--port, -p, --host)
 const cliArgs = process.argv.slice(2);
@@ -78,7 +173,18 @@ async function startServer() {
   const PORT = cliPort || (process.env.PORT ? parseInt(process.env.PORT, 10) : 3000);
   const HOST = cliHost || process.env.HOST || '0.0.0.0';
 
-  app.use(cors());
+  app.use(
+    cors({
+      origin(origin, callback) {
+        if (isAllowedCorsOrigin(origin)) {
+          callback(null, true);
+        } else {
+          callback(null, false);
+        }
+      },
+      credentials: true,
+    })
+  );
   app.use(express.json({ limit: '10mb' }));
   app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
@@ -171,7 +277,11 @@ async function startServer() {
               typeof a?.name === 'string' && a.name.toLowerCase().endsWith('.apk')
             );
 
-            if (apkAsset && apkAsset.browser_download_url) {
+            if (
+              apkAsset &&
+              typeof apkAsset.browser_download_url === 'string' &&
+              apkAsset.browser_download_url.startsWith('https://github.com/Abdmalik0/halaba-fc/releases/download/')
+            ) {
               const sizeMB = (apkAsset.size / (1024 * 1024)).toFixed(1);
               cachedApkInfo = {
                 downloadUrl: apkAsset.browser_download_url,
@@ -232,14 +342,15 @@ async function startServer() {
         tx_ref: customTxRef,
       } = req.body;
 
-      if (!amount || isNaN(Number(amount)) || Number(amount) <= 0) {
+      const numericAmount = Number(amount);
+      if (!Number.isFinite(numericAmount) || numericAmount <= 0 || numericAmount > 1000000) {
         return res.status(400).json({
           success: false,
-          error: 'A valid amount is required for payment initialization.',
+          error: 'A valid amount between 1 and 1,000,000 ETB is required for payment initialization.',
         });
       }
 
-      if (!fullName || !phone) {
+      if (typeof fullName !== 'string' || !fullName.trim() || typeof phone !== 'string' || !phone.trim()) {
         return res.status(400).json({
           success: false,
           error: 'Full name and phone number are required.',
@@ -252,16 +363,24 @@ async function startServer() {
       const lastName = nameParts.slice(1).join(' ') || 'Supporter';
 
       // Clean phone number (e.g. 09... or +251...)
-      let cleanPhone = phone.trim().replace(/[^\d+]/g, '');
-      if (cleanPhone.startsWith('0')) {
-        cleanPhone = cleanPhone; // Chapa accepts Ethiopian 09... or +2519...
-      }
+      const cleanPhone = phone.trim().replace(/[^\d+]/g, '');
 
       const txPrefix = type === 'SHOP_ORDER' ? 'halaba-shop' : type === 'DONATION' ? 'halaba-donate' : 'halaba-tx';
-      const txRef = customTxRef || `${txPrefix}-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
-      const userEmail = email && email.includes('@') ? email.trim() : `supporter-${txRef.slice(-6)}@halabafc.et`;
-      const protocol = req.protocol === 'https' || req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http';
-      const host = req.get('host') || `localhost:${PORT}`;
+      const normalizedCustomRef =
+        typeof customTxRef === 'string' && /^[a-zA-Z0-9_-]{8,80}$/.test(customTxRef.trim())
+          ? customTxRef.trim()
+          : '';
+      const txRef = normalizedCustomRef || `${txPrefix}-${Date.now()}-${crypto.randomInt(1000, 9999)}`;
+
+      if (pendingTransactions.has(txRef)) {
+        return res.status(409).json({
+          success: false,
+          error: 'Transaction reference already exists.',
+        });
+      }
+
+      const userEmail = typeof email === 'string' && email.includes('@') ? email.trim() : `supporter-${txRef.slice(-6)}@halabafc.et`;
+      const baseUrl = resolveSafeCallbackBaseUrl(req, PORT);
 
       // Customization title and description based on transaction type
       let paymentTitle = title;
@@ -296,8 +415,8 @@ async function startServer() {
         last_name: lastName,
         phone_number: cleanPhone,
         tx_ref: txRef,
-        callback_url: `${protocol}://${host}/api/verify-payment/${txRef}`,
-        return_url: `${protocol}://${host}/?tx_ref=${txRef}&payment_completed=true&payment_type=${type}`,
+        callback_url: `${baseUrl}/api/verify-payment/${txRef}`,
+        return_url: `${baseUrl}/?tx_ref=${txRef}&payment_completed=true&payment_type=${encodeURIComponent(String(type))}`,
         'customization[title]': paymentTitle,
         'customization[description]': paymentDesc,
       };
@@ -341,10 +460,12 @@ async function startServer() {
         checkoutUrl = `/?chapa_modal=1&tx_ref=${txRef}&amount=${encodeURIComponent(String(amount))}&type=${encodeURIComponent(type)}&tier=${encodeURIComponent(tier || 'STANDARD')}`;
       }
 
+      const verifyToken = crypto.randomUUID();
+
       // Store in pending transactions
       const transactionRecord: PendingTransaction = {
         tx_ref: txRef,
-        amount: String(amount),
+        amount: String(numericAmount),
         tier: tier || 'STANDARD',
         type,
         fullName: fullName.trim(),
@@ -361,17 +482,19 @@ async function startServer() {
         donationDetails,
         status: 'PENDING',
         isSandbox,
+        verifyToken,
         createdAt: new Date().toISOString(),
         chapaData: chapaResponseData,
       };
 
-      pendingTransactions.set(txRef, transactionRecord);
+      storePendingTransaction(txRef, transactionRecord);
 
       return res.json({
         success: true,
         checkout_url: checkoutUrl,
         tx_ref: txRef,
-        amount: String(amount),
+        verify_token: verifyToken,
+        amount: String(numericAmount),
         tier: tier || 'STANDARD',
         type,
         isSandbox,
@@ -381,7 +504,7 @@ async function startServer() {
       console.error('[Error in /api/initialize-payment]:', error);
       return res.status(500).json({
         success: false,
-        error: error.message || 'Failed to initialize payment with Chapa',
+        error: 'Failed to initialize payment with Chapa',
       });
     }
   });
@@ -392,7 +515,7 @@ async function startServer() {
    * Verifies the payment with Chapa.
    * Registration MUST NOT be successful unless payment is verified!
    */
-  const handleVerify = async (txRef: string, res: Response) => {
+  const handleVerify = async (txRef: string, req: Request, res: Response) => {
     if (!txRef) {
       return res.status(400).json({
         verified: false,
@@ -404,13 +527,22 @@ async function startServer() {
     if (!transaction) {
       return res.status(404).json({
         verified: false,
-        error: `No transaction found for reference ${txRef}`,
+        error: 'No transaction found for the supplied reference.',
       });
     }
 
+    const providedToken =
+      (typeof req.body?.verify_token === 'string' && req.body.verify_token) ||
+      (typeof req.headers['x-verify-token'] === 'string' && req.headers['x-verify-token']) ||
+      (typeof req.query.token === 'string' && req.query.token) ||
+      '';
+    const hasSessionToken = safeTokenMatch(providedToken, transaction.verifyToken);
+    const hasAdminAuth = !hasSessionToken ? (await isAdminBearerRequest(req)).ok : false;
+    const includeFullDetails = hasSessionToken || hasAdminAuth;
+
     const formatVerifiedPayload = (tx: PendingTransaction) => {
       const type = tx.type || 'MEMBERSHIP';
-      return {
+      const base = {
         verified: true,
         status: 'success',
         type,
@@ -418,6 +550,12 @@ async function startServer() {
         amount: tx.amount,
         tier: tx.tier,
         verifiedAt: tx.verifiedAt,
+      };
+      if (!includeFullDetails) {
+        return base;
+      }
+      return {
+        ...base,
         order: type === 'SHOP_ORDER' ? {
           orderNumber: tx.referenceNumber,
           itemId: tx.shopOrderDetails?.itemId || 'item-unknown',
@@ -471,7 +609,7 @@ async function startServer() {
     // If live transaction through Chapa API, query Chapa verification
     if (!transaction.isSandbox && isChapaConfigured) {
       try {
-        const verifyRes = await fetch(`https://api.chapa.co/v1/transaction/verify/${txRef}`, {
+        const verifyRes = await fetch(`https://api.chapa.co/v1/transaction/verify/${encodeURIComponent(txRef)}`, {
           method: 'GET',
           headers: {
             Authorization: `Bearer ${CHAPA_SECRET_KEY}`,
@@ -479,11 +617,10 @@ async function startServer() {
         });
 
         const verifyJson = await verifyRes.json();
-        console.log(`[Chapa Verify ${txRef}]:`, verifyJson);
+        console.log(`[Chapa Verify ${txRef}]:`, verifyJson?.status);
 
         if (verifyRes.ok && verifyJson.status === 'success' && verifyJson.data?.status === 'success') {
-          // Payment confirmed by Chapa!
-          const randNum = Math.floor(1000 + Math.random() * 9000);
+          const randNum = crypto.randomInt(1000, 9999);
           const type = transaction.type || 'MEMBERSHIP';
           const refNumber = type === 'SHOP_ORDER'
             ? `HCFC-SHOP-${randNum}`
@@ -530,30 +667,58 @@ async function startServer() {
 
   app.get('/api/verify-payment/:tx_ref', async (req: Request, res: Response) => {
     const txRef = Array.isArray(req.params.tx_ref) ? req.params.tx_ref[0] : req.params.tx_ref;
-    await handleVerify(txRef || '', res);
+    await handleVerify(txRef || '', req, res);
   });
 
   app.post('/api/verify-payment', async (req: Request, res: Response) => {
     const txRef = typeof req.body?.tx_ref === 'string' ? req.body.tx_ref : '';
-    await handleVerify(txRef, res);
+    await handleVerify(txRef, req, res);
   });
 
   /**
    * POST /api/complete-sandbox-payment
-   * Simulates successful payment completion for sandbox/test environments
+   * Simulates successful payment completion ONLY for sandbox/test sessions with matching verify_token
    */
   app.post('/api/complete-sandbox-payment', (req: Request, res: Response) => {
-    const { tx_ref, method } = req.body;
-    if (!tx_ref) {
+    if (isChapaConfigured) {
+      return res.status(403).json({
+        success: false,
+        error: 'Sandbox payment completion is disabled while live payment gateway is active.',
+      });
+    }
+
+    const { tx_ref, method, verify_token } = req.body || {};
+    if (typeof tx_ref !== 'string' || !tx_ref.trim()) {
       return res.status(400).json({ success: false, error: 'tx_ref is required' });
     }
 
-    const transaction = pendingTransactions.get(tx_ref);
+    const transaction = pendingTransactions.get(tx_ref.trim());
     if (!transaction) {
       return res.status(404).json({ success: false, error: 'Transaction not found' });
     }
 
-    const randNum = Math.floor(1000 + Math.random() * 9000);
+    if (!transaction.isSandbox) {
+      return res.status(403).json({
+        success: false,
+        error: 'Sandbox completion is not permitted for live transactions.',
+      });
+    }
+
+    if (!safeTokenMatch(verify_token, transaction.verifyToken)) {
+      return res.status(403).json({
+        success: false,
+        error: 'Invalid or missing transaction verification token.',
+      });
+    }
+
+    if (transaction.status === 'SUCCESS') {
+      return res.status(409).json({
+        success: false,
+        error: 'Transaction has already been completed.',
+      });
+    }
+
+    const randNum = crypto.randomInt(1000, 9999);
     const type = transaction.type || 'MEMBERSHIP';
     const refNumber = type === 'SHOP_ORDER'
       ? `HCFC-SHOP-${randNum}`
@@ -563,12 +728,12 @@ async function startServer() {
 
     transaction.status = 'SUCCESS';
     transaction.referenceNumber = refNumber;
-    transaction.paymentMethod = method || 'Telebirr';
+    transaction.paymentMethod = typeof method === 'string' && method.trim() ? method.trim() : 'Telebirr';
     transaction.verifiedAt = new Date().toISOString();
 
-    pendingTransactions.set(tx_ref, transaction);
+    pendingTransactions.set(transaction.tx_ref, transaction);
 
-    console.log(`[Sandbox Paid] Completed ${type} payment for ${tx_ref}, refNumber=${refNumber}, amount=${transaction.amount}`);
+    console.log(`[Sandbox Paid] Completed ${type} payment for ${transaction.tx_ref}, refNumber=${refNumber}, amount=${transaction.amount}`);
 
     return res.json({
       success: true,
@@ -597,7 +762,7 @@ async function startServer() {
       donation: type === 'DONATION' ? {
         donationNumber: refNumber,
         fullName: transaction.fullName,
-        email: tx_ref ? transaction.email : undefined,
+        email: transaction.email,
         phone: transaction.phone,
         amount: Number(transaction.amount),
         purpose: transaction.donationDetails?.purpose || 'General Club Support',
@@ -626,7 +791,7 @@ async function startServer() {
 
   /**
    * GET /api/payment-status/:tx_ref
-   * Quick status check
+   * Quick status check (non-PII summary only)
    */
   app.get('/api/payment-status/:tx_ref', (req: Request, res: Response) => {
     const txRef = Array.isArray(req.params.tx_ref) ? req.params.tx_ref[0] : req.params.tx_ref;
@@ -647,9 +812,9 @@ async function startServer() {
 
   /**
    * GET /api/shop-orders
-   * Retrieves all jersey & merchandise transactions
+   * Retrieves all jersey & merchandise transactions (Admin Authenticated Only)
    */
-  app.get('/api/shop-orders', (_req: Request, res: Response) => {
+  app.get('/api/shop-orders', requireExpressAdminAuth, (_req: Request, res: Response) => {
     const orders: any[] = [];
     pendingTransactions.forEach((tx) => {
       if (tx.type === 'SHOP_ORDER' || tx.shopOrderDetails) {
@@ -677,9 +842,9 @@ async function startServer() {
 
   /**
    * GET /api/donations
-   * Retrieves all supporter donations
+   * Retrieves all supporter donations (Admin Authenticated Only)
    */
-  app.get('/api/donations', (_req: Request, res: Response) => {
+  app.get('/api/donations', requireExpressAdminAuth, (_req: Request, res: Response) => {
     const donations: any[] = [];
     pendingTransactions.forEach((tx) => {
       if (tx.type === 'DONATION' || tx.donationDetails) {
@@ -775,7 +940,7 @@ async function startServer() {
       return res.status(500).json({
         success: false,
         liveFetched: false,
-        error: err.message || 'Failed to sync standings from TheSportsDB',
+        error: 'Failed to sync standings from TheSportsDB',
       });
     }
   });
@@ -1226,7 +1391,7 @@ async function startServer() {
       console.warn('[Error in /api/fixtures/sportsdb]:', err?.message || err);
       return res.status(500).json({
         success: false,
-        error: err.message || 'Failed to sync Halaba fixtures from TheSportsDB',
+        error: 'Failed to sync Halaba fixtures from TheSportsDB',
       });
     }
   });

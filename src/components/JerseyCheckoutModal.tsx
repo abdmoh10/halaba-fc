@@ -11,6 +11,7 @@ import {
   RefreshCw,
   Sparkles
 } from 'lucide-react';
+import { getSafeCheckoutRedirectUrl } from '../utils/url';
 
 export const JerseyCheckoutModal: React.FC = () => {
   const { t, language, isCheckoutModalOpen, checkoutItem, closeCheckoutModal, recordShopOrder } = useClub();
@@ -41,6 +42,7 @@ export const JerseyCheckoutModal: React.FC = () => {
   const [sandboxTx, setSandboxTx] = useState<{
     txRef: string;
     amount: number;
+    verifyToken?: string;
   } | null>(null);
 
   useEffect(() => {
@@ -109,16 +111,33 @@ export const JerseyCheckoutModal: React.FC = () => {
         throw new Error(data.error || (language === 'am' ? 'በቻፓ በኩል ክፍያ መጀመር አልተቻለም' : 'Failed to initialize payment with Chapa.'));
       }
 
-      // If live Chapa URL provided, redirect to Chapa checkout
+      // If live Chapa URL provided, validate domain and redirect to Chapa checkout
       if (data.checkout_url && !data.isSandbox && !data.checkout_url.includes('chapa_modal')) {
-        window.location.href = data.checkout_url;
+        const safeRedirectUrl = getSafeCheckoutRedirectUrl(data.checkout_url);
+        if (!safeRedirectUrl) {
+          throw new Error(
+            language === 'am'
+              ? 'ልክ ያልሆነ የክፍያ መግቢያ አድራሻ ተገኝቷል።'
+              : 'Untrusted payment checkout URL returned by server.'
+          );
+        }
+        window.location.href = safeRedirectUrl;
         return;
       }
 
-      // In sandbox mode or test mode, show simulator
+      if (!data.isSandbox) {
+        throw new Error(
+          language === 'am'
+            ? 'የቻፓ የክፍያ መስኮት አድራሻ አልተገኘም።'
+            : 'Checkout URL was not provided by the payment gateway.'
+        );
+      }
+
+      // In sandbox mode, show simulator with server-issued verification token
       setSandboxTx({
         txRef: data.tx_ref || txRef,
         amount: totalAmount,
+        verifyToken: typeof data.verify_token === 'string' ? data.verify_token : undefined,
       });
       setIsSubmitting(false);
     } catch (err: any) {
@@ -131,6 +150,7 @@ export const JerseyCheckoutModal: React.FC = () => {
   const handleCompleteSandboxPayment = async () => {
     if (!sandboxTx) return;
     setIsSubmitting(true);
+    setErrorMsg(null);
 
     try {
       const res = await fetch('/api/complete-sandbox-payment', {
@@ -139,54 +159,31 @@ export const JerseyCheckoutModal: React.FC = () => {
         body: JSON.stringify({
           tx_ref: sandboxTx.txRef,
           method: 'Telebirr',
+          verify_token: sandboxTx.verifyToken,
         }),
       });
 
       const data = await res.json();
-      if (data.verified && data.order) {
-        const fullAddr = `${streetAddress.trim()}, ${subcityOrRegion ? subcityOrRegion.trim() + ', ' : ''}${city.trim()}`;
-        recordShopOrder({
-          id: `ord-${Date.now()}`,
-          orderNumber: data.order.orderNumber,
-          itemId: checkoutItem.id,
-          itemName,
-          size: selectedSize,
-          amount: data.order.amount,
-          fullName: data.order.fullName,
-          email: data.order.email,
-          phone: data.order.phone,
-          streetAddress: streetAddress.trim(),
-          city: city.trim(),
-          subcityOrRegion: subcityOrRegion.trim(),
-          createdAt: new Date().toISOString(),
-          status: 'PAID',
-          tx_ref: sandboxTx.txRef,
-        });
-
-        setVerifiedOrder({
-          orderNumber: data.order.orderNumber,
-          itemName,
-          size: selectedSize,
-          amount: data.order.amount,
-          fullName: data.order.fullName,
-          address: fullAddr,
-        });
+      if (!res.ok || !data.verified || !data.order) {
+        throw new Error(
+          data.error ||
+            (language === 'am'
+              ? 'ክፍያውን ማረጋገጥ አልተቻለም። እባክዎ እንደገና ይሞክሩ።'
+              : 'Payment could not be verified on the server. Order was not confirmed.')
+        );
       }
-    } catch (err) {
-      console.error('Sandbox checkout verification error:', err);
-      // Fallback local completion
-      const randOrder = `ORD-${Date.now().toString().slice(-6)}`;
+
       const fullAddr = `${streetAddress.trim()}, ${subcityOrRegion ? subcityOrRegion.trim() + ', ' : ''}${city.trim()}`;
       recordShopOrder({
         id: `ord-${Date.now()}`,
-        orderNumber: randOrder,
+        orderNumber: data.order.orderNumber,
         itemId: checkoutItem.id,
         itemName,
         size: selectedSize,
-        amount: totalAmount,
-        fullName: fullName.trim(),
-        email: email.trim() || undefined,
-        phone: phone.trim(),
+        amount: data.order.amount,
+        fullName: data.order.fullName,
+        email: data.order.email,
+        phone: data.order.phone,
         streetAddress: streetAddress.trim(),
         city: city.trim(),
         subcityOrRegion: subcityOrRegion.trim(),
@@ -196,16 +193,25 @@ export const JerseyCheckoutModal: React.FC = () => {
       });
 
       setVerifiedOrder({
-        orderNumber: randOrder,
+        orderNumber: data.order.orderNumber,
         itemName,
         size: selectedSize,
-        amount: totalAmount,
-        fullName: fullName.trim(),
+        amount: data.order.amount,
+        fullName: data.order.fullName,
         address: fullAddr,
       });
+      setSandboxTx(null);
+    } catch (err: any) {
+      console.error('Sandbox checkout verification error:', err);
+      setErrorMsg(
+        err?.message ||
+          (language === 'am'
+            ? 'ክፍያውን ማረጋገጥ አልተቻለም። እባክዎ እንደገና ይሞክሩ።'
+            : 'Unable to verify payment. Order has not been marked as paid.')
+      );
+      setSandboxTx(null);
     } finally {
       setIsSubmitting(false);
-      setSandboxTx(null);
     }
   };
 

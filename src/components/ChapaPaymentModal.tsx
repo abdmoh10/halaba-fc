@@ -15,7 +15,12 @@ import {
   ArrowRight,
   Key
 } from 'lucide-react';
-import { loadChapaInlineScript, getChapaPublicKey } from '../utils/chapa';
+import {
+  loadChapaInlineScript,
+  getChapaPublicKey,
+  isChapaTestKey,
+  hasConfiguredLiveChapaKey,
+} from '../utils/chapa';
 
 interface ChapaPaymentModalProps {
   isOpen: boolean;
@@ -70,12 +75,23 @@ export const ChapaPaymentModal: React.FC<ChapaPaymentModalProps> = ({
 
   if (!isOpen) return null;
 
+  const liveKeyLocked = hasConfiguredLiveChapaKey();
+  const isSandboxMode = isChapaTestKey(publicKey);
+
   const handleSaveCustomKey = () => {
+    if (liveKeyLocked) return;
     const cleanKey = tempKey.trim();
-    if (cleanKey.length > 5) {
+    if (cleanKey.startsWith('CHAPUBK') && cleanKey.length > 15) {
       setPublicKey(cleanKey);
       localStorage.setItem('halaba_chapa_public_key', cleanKey);
       setIsEditingKey(false);
+      setPaymentError(null);
+    } else {
+      setPaymentError(
+        language === 'am'
+          ? 'ትክክለኛ የቻፓ Public Key (CHAPUBK...) ያስገቡ።'
+          : 'Please enter a valid Chapa Public Key starting with CHAPUBK.'
+      );
     }
   };
 
@@ -141,17 +157,22 @@ export const ChapaPaymentModal: React.FC<ChapaPaymentModalProps> = ({
     }
 
     setPaymentError(
-      language === 'am'
-        ? 'የቻፓ የክፍያ መስኮት አልተከፈተም። እባክዎ ከታች ያለውን ፈጣን የሙከራ ክፍያ ይጠቀሙ።'
-        : 'Chapa Inline.js popup was blocked or unavailable. You can use the instant sandbox payment option below.'
+      isSandboxMode
+        ? (language === 'am'
+            ? 'የቻፓ የክፍያ መስኮት አልተከፈተም። እባክዎ ከታች ያለውን ፈጣን የሙከራ ክፍያ ይጠቀሙ።'
+            : 'Chapa Inline.js popup was blocked or unavailable. You can use the instant sandbox payment option below.')
+        : (language === 'am'
+            ? 'የቻፓ የክፍያ መስኮት አልተከፈተም። እባክዎ ገጹን አድሰው እንደገና ይሞክሩ።'
+            : 'Chapa checkout window could not be opened. Please allow popups and try again.')
     );
     setIsProcessing(false);
   };
 
   /**
-   * Client-side test sandbox payment completion
+   * Client-side test sandbox payment completion (available ONLY when using a Chapa test key)
    */
   const handleSimulateClientPay = () => {
+    if (!isSandboxMode) return;
     setIsProcessing(true);
     setPaymentError(null);
 
@@ -260,16 +281,18 @@ export const ChapaPaymentModal: React.FC<ChapaPaymentModalProps> = ({
                   <Key className="w-3.5 h-3.5 text-amber-400" />
                   <span>{language === 'am' ? 'የቻፓ ይፋዊ ቁልፍ' : 'Chapa Public Key'}</span>
                 </span>
-                <button
-                  type="button"
-                  onClick={() => setIsEditingKey(!isEditingKey)}
-                  className="text-xxs text-amber-400 hover:text-amber-300 font-bold uppercase underline cursor-pointer"
-                >
-                  {isEditingKey ? (language === 'am' ? 'ሰርዝ' : 'Cancel') : (language === 'am' ? 'ቁልፍ ቀይር' : 'Change Key')}
-                </button>
+                {!liveKeyLocked && (
+                  <button
+                    type="button"
+                    onClick={() => setIsEditingKey(!isEditingKey)}
+                    className="text-xxs text-amber-400 hover:text-amber-300 font-bold uppercase underline cursor-pointer"
+                  >
+                    {isEditingKey ? (language === 'am' ? 'ሰርዝ' : 'Cancel') : (language === 'am' ? 'ቁልፍ ቀይር' : 'Change Key')}
+                  </button>
+                )}
               </div>
 
-              {isEditingKey ? (
+              {isEditingKey && !liveKeyLocked ? (
                 <div className="space-y-2 pt-1">
                   <input
                     type="text"
@@ -355,56 +378,58 @@ export const ChapaPaymentModal: React.FC<ChapaPaymentModalProps> = ({
               </p>
             </div>
 
-            {/* Fallback Simulator Section for Test Sandbox / Static Demo */}
-            <div className="p-4 rounded-2xl bg-neutral-950 border border-neutral-800 space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-neutral-300 uppercase tracking-wider flex items-center gap-1.5">
-                  <ShieldCheck className="w-4 h-4 text-amber-400" />
-                  <span>{language === 'am' ? 'የፈጣን ክፍያ ማስመሰያ (ቴስት)' : 'Instant Sandbox Payment Simulation'}</span>
-                </span>
-                <span className="text-xxs font-mono bg-neutral-800 text-neutral-400 px-2 py-0.5 rounded">
-                  {language === 'am' ? 'የሙከራ ሁነታ' : 'Demo Mode'}
-                </span>
-              </div>
-              <p className="text-xxs text-neutral-400">
-                {language === 'am'
-                  ? 'አማራጭ፡ ክፍያውን ወዲያውኑ በማስመሰል ምዝገባውን ማጠናቀቅ ይችላሉ፡'
-                  : 'Alternatively, test the verified registration flow instantly without leaving the page:'}
-              </p>
-              <div className="grid grid-cols-2 gap-2">
-                {(['Telebirr', 'CBE Birr', 'Awash Bank', 'Card'] as const).map((method) => (
-                  <button
-                    key={method}
-                    type="button"
-                    onClick={() => setSelectedMethod(method)}
-                    className={`py-2 px-3 rounded-lg text-xs font-bold transition-all text-left flex items-center justify-between cursor-pointer ${
-                      selectedMethod === method
-                        ? 'bg-red-600/20 border border-red-500 text-white'
-                        : 'bg-neutral-900 border border-neutral-800 text-neutral-400 hover:text-white'
-                    }`}
-                  >
-                    <span>{method}</span>
-                    {selectedMethod === method && (
-                      <CheckCircle2 className="w-3.5 h-3.5 text-red-400" />
-                    )}
-                  </button>
-                ))}
-              </div>
-
-              <button
-                type="button"
-                onClick={handleSimulateClientPay}
-                disabled={isProcessing}
-                className="w-full py-2.5 rounded-xl bg-neutral-800 hover:bg-neutral-700 disabled:opacity-50 text-white font-sports font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition-all border border-neutral-700 cursor-pointer"
-              >
-                <span>
+            {/* Fallback Simulator Section (strictly rendered only in Chapa test/sandbox mode) */}
+            {isSandboxMode && (
+              <div className="p-4 rounded-2xl bg-neutral-950 border border-neutral-800 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-neutral-300 uppercase tracking-wider flex items-center gap-1.5">
+                    <ShieldCheck className="w-4 h-4 text-amber-400" />
+                    <span>{language === 'am' ? 'የፈጣን ክፍያ ማስመሰያ (ቴስት)' : 'Instant Sandbox Payment Simulation'}</span>
+                  </span>
+                  <span className="text-xxs font-mono bg-neutral-800 text-neutral-400 px-2 py-0.5 rounded">
+                    {language === 'am' ? 'የሙከራ ሁነታ' : 'Demo Mode'}
+                  </span>
+                </div>
+                <p className="text-xxs text-neutral-400">
                   {language === 'am'
-                    ? `ክፍያውን አረጋግጥ (${amount} ብር በ ${selectedMethod})`
-                    : `Simulate Successful Payment (${amount} ETB via ${selectedMethod})`}
-                </span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            </div>
+                    ? 'አማራጭ፡ ክፍያውን ወዲያውኑ በማስመሰል ምዝገባውን ማጠናቀቅ ይችላሉ፡'
+                    : 'Alternatively, test the verified registration flow instantly without leaving the page:'}
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  {(['Telebirr', 'CBE Birr', 'Awash Bank', 'Card'] as const).map((method) => (
+                    <button
+                      key={method}
+                      type="button"
+                      onClick={() => setSelectedMethod(method)}
+                      className={`py-2 px-3 rounded-lg text-xs font-bold transition-all text-left flex items-center justify-between cursor-pointer ${
+                        selectedMethod === method
+                          ? 'bg-red-600/20 border border-red-500 text-white'
+                          : 'bg-neutral-900 border border-neutral-800 text-neutral-400 hover:text-white'
+                      }`}
+                    >
+                      <span>{method}</span>
+                      {selectedMethod === method && (
+                        <CheckCircle2 className="w-3.5 h-3.5 text-red-400" />
+                      )}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleSimulateClientPay}
+                  disabled={isProcessing}
+                  className="w-full py-2.5 rounded-xl bg-neutral-800 hover:bg-neutral-700 disabled:opacity-50 text-white font-sports font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition-all border border-neutral-700 cursor-pointer"
+                >
+                  <span>
+                    {language === 'am'
+                      ? `ክፍያውን አረጋግጥ (${amount} ብር በ ${selectedMethod})`
+                      : `Simulate Successful Payment (${amount} ETB via ${selectedMethod})`}
+                  </span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              </div>
+            )}
 
             {/* Cancel & Terms Notice */}
             <div className="flex items-center justify-between pt-1 text-xxs text-neutral-500">

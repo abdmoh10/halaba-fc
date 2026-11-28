@@ -519,7 +519,7 @@ export async function onRequestGet(): Promise<Response> {
     return new Response(
       JSON.stringify({
         success: false,
-        error: err?.message || 'Failed to sync Halaba fixtures from TheSportsDB',
+        error: 'Failed to sync Halaba fixtures from TheSportsDB',
       }),
       { status: 500, headers: jsonHeaders }
     );

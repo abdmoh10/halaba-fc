@@ -10,13 +10,21 @@ interface AppStartupLoaderProps {
 
 export const AppStartupLoader: React.FC<AppStartupLoaderProps> = ({
   onLoaded,
-  minDurationMs = 1200,
+  minDurationMs = 700,
 }) => {
-  const [isVisible, setIsVisible] = useState(true);
+  const isCapacitorNative =
+    typeof window !== 'undefined' &&
+    Boolean((window as any).Capacitor?.isNativePlatform?.());
+
+  const [isVisible, setIsVisible] = useState(isCapacitorNative);
   const [isFadingOut, setIsFadingOut] = useState(false);
 
   useEffect(() => {
-    // Graceful startup timer
+    if (!isCapacitorNative) {
+      onLoaded?.();
+      return;
+    }
+
     const fadeTimer = setTimeout(() => {
       setIsFadingOut(true);
     }, minDurationMs);
@@ -24,13 +32,13 @@ export const AppStartupLoader: React.FC<AppStartupLoaderProps> = ({
     const removeTimer = setTimeout(() => {
       setIsVisible(false);
       onLoaded?.();
-    }, minDurationMs + 500);
+    }, minDurationMs + 350);
 
     return () => {
       clearTimeout(fadeTimer);
       clearTimeout(removeTimer);
     };
-  }, [minDurationMs, onLoaded]);
+  }, [isCapacitorNative, minDurationMs, onLoaded]);
 
   if (!isVisible) return null;
 

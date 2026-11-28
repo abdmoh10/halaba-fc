@@ -10,6 +10,8 @@ import {
   jsonResponse,
   nowIso,
   parseRequestJson,
+  sanitizeHttpUrl,
+  sanitizeImageUrl,
   toDbBool,
 } from '../../../cf-lib/d1';
 import { requireAdminAuth } from '../../../cf-lib/firebaseAuth';
@@ -97,14 +99,28 @@ async function handleUpdate(context: PagesContext<{ id: string }>) {
       updates.tier !== undefined ? cleanString(updates.tier, 160) || existing.tier : existing.tier;
     const tierAm =
       updates.tierAm !== undefined ? cleanString(updates.tierAm, 160) ?? existing.tier_am : existing.tier_am;
-    const imageUrl =
-      updates.imageUrl !== undefined
-        ? cleanString(updates.imageUrl, 900000) || existing.image_url
-        : existing.image_url;
-    const websiteUrl =
-      updates.websiteUrl !== undefined
-        ? cleanString(updates.websiteUrl, 512) ?? existing.website_url
-        : existing.website_url;
+    let imageUrl = existing.image_url;
+    if (updates.imageUrl !== undefined) {
+      const sanitizedImage = sanitizeImageUrl(updates.imageUrl, 900000);
+      if (!sanitizedImage) {
+        return errorResponse('Invalid sponsor imageUrl scheme or format.', 400, headers);
+      }
+      imageUrl = sanitizedImage;
+    }
+
+    let websiteUrl = existing.website_url;
+    if (updates.websiteUrl !== undefined) {
+      const rawWebsite = cleanString(updates.websiteUrl, 512);
+      if (!rawWebsite) {
+        websiteUrl = '';
+      } else {
+        const sanitizedWebsite = sanitizeHttpUrl(rawWebsite, 512);
+        if (!sanitizedWebsite) {
+          return errorResponse('Sponsor websiteUrl must be a valid http:// or https:// URL.', 400, headers);
+        }
+        websiteUrl = sanitizedWebsite;
+      }
+    }
     const description =
       updates.description !== undefined
         ? cleanString(updates.description, 2000) ?? existing.description

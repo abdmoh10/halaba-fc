@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   ExternalLink,
 } from 'lucide-react';
+import { getSafeExternalUrl } from '../utils/url';
 
 export const ContactPage: React.FC = () => {
   const { t, language, clubInfo } = useClub();
@@ -53,6 +54,11 @@ export const ContactPage: React.FC = () => {
   const officeHours = language === 'am'
     ? 'ከሰኞ - አርብ፡ 2:30 ጥዋት - 11:30 ከሰዓት (በጨዋታ ቀናት፡ 1:00 ጥዋት - 1:00 ምሽት)'
     : clubInfo.contact.hours;
+
+  const telegramUrl = getSafeExternalUrl(clubInfo.socials.telegram);
+  const facebookUrl = getSafeExternalUrl(clubInfo.socials.facebook);
+  const youtubeUrl = getSafeExternalUrl(clubInfo.socials.youtube);
+  const twitterUrl = getSafeExternalUrl(clubInfo.socials.twitter);
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-12">
@@ -145,45 +151,53 @@ export const ContactPage: React.FC = () => {
               {t.officialSocialChannels}
             </h3>
             <div className="grid grid-cols-2 gap-3">
-              <a
-                href={clubInfo.socials.telegram}
-                target="_blank"
-                rel="noreferrer"
-                className="p-3 rounded-xl bg-neutral-950 border border-neutral-800 hover:border-sky-500/50 flex items-center justify-between text-xs font-semibold text-neutral-200 hover:text-white transition-colors"
-              >
-                <span>Telegram</span>
-                <ExternalLink className="w-3.5 h-3.5 text-sky-400" />
-              </a>
+              {telegramUrl && (
+                <a
+                  href={telegramUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="p-3 rounded-xl bg-neutral-950 border border-neutral-800 hover:border-sky-500/50 flex items-center justify-between text-xs font-semibold text-neutral-200 hover:text-white transition-colors"
+                >
+                  <span>Telegram</span>
+                  <ExternalLink className="w-3.5 h-3.5 text-sky-400" />
+                </a>
+              )}
 
-              <a
-                href={clubInfo.socials.facebook}
-                target="_blank"
-                rel="noreferrer"
-                className="p-3 rounded-xl bg-neutral-950 border border-neutral-800 hover:border-blue-500/50 flex items-center justify-between text-xs font-semibold text-neutral-200 hover:text-white transition-colors"
-              >
-                <span>Facebook</span>
-                <ExternalLink className="w-3.5 h-3.5 text-blue-500" />
-              </a>
+              {facebookUrl && (
+                <a
+                  href={facebookUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="p-3 rounded-xl bg-neutral-950 border border-neutral-800 hover:border-blue-500/50 flex items-center justify-between text-xs font-semibold text-neutral-200 hover:text-white transition-colors"
+                >
+                  <span>Facebook</span>
+                  <ExternalLink className="w-3.5 h-3.5 text-blue-500" />
+                </a>
+              )}
 
-              <a
-                href={clubInfo.socials.youtube}
-                target="_blank"
-                rel="noreferrer"
-                className="p-3 rounded-xl bg-neutral-950 border border-neutral-800 hover:border-red-500/50 flex items-center justify-between text-xs font-semibold text-neutral-200 hover:text-white transition-colors"
-              >
-                <span>YouTube</span>
-                <ExternalLink className="w-3.5 h-3.5 text-red-500" />
-              </a>
+              {youtubeUrl && (
+                <a
+                  href={youtubeUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="p-3 rounded-xl bg-neutral-950 border border-neutral-800 hover:border-red-500/50 flex items-center justify-between text-xs font-semibold text-neutral-200 hover:text-white transition-colors"
+                >
+                  <span>YouTube</span>
+                  <ExternalLink className="w-3.5 h-3.5 text-red-500" />
+                </a>
+              )}
 
-              <a
-                href={clubInfo.socials.twitter}
-                target="_blank"
-                rel="noreferrer"
-                className="p-3 rounded-xl bg-neutral-950 border border-neutral-800 hover:border-neutral-500/50 flex items-center justify-between text-xs font-semibold text-neutral-200 hover:text-white transition-colors"
-              >
-                <span>X (Twitter)</span>
-                <ExternalLink className="w-3.5 h-3.5 text-neutral-400" />
-              </a>
+              {twitterUrl && (
+                <a
+                  href={twitterUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="p-3 rounded-xl bg-neutral-950 border border-neutral-800 hover:border-neutral-500/50 flex items-center justify-between text-xs font-semibold text-neutral-200 hover:text-white transition-colors"
+                >
+                  <span>X (Twitter)</span>
+                  <ExternalLink className="w-3.5 h-3.5 text-neutral-400" />
+                </a>
+              )}
             </div>
           </div>
         </div>

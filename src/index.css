@@ -276,19 +276,13 @@ select,
   z-index: 0;
   /* Solid base fallback color so foreground content is immediately readable */
   background-color: #0a0a0a;
-  background-position: center center;
-  background-size: cover;
-  background-repeat: no-repeat;
-  /* Multi-layer CSS background stack: top dark gradient overlay + stadium image */
-  background-image:
-    linear-gradient(
-      to bottom,
-      rgba(10, 10, 10, 0.58) 0%,
-      rgba(30, 3, 5, 0.66) 45%,
-      rgba(10, 10, 10, 0.92) 85%,
-      #0a0a0a 100%
-    ),
-    url('/images/halaba_stadium_hero.jpg');
+  background-image: linear-gradient(
+    to bottom,
+    rgba(10, 10, 10, 0.58) 0%,
+    rgba(30, 3, 5, 0.66) 45%,
+    rgba(10, 10, 10, 0.92) 85%,
+    #0a0a0a 100%
+  );
 }
 
 /* ==========================================================================

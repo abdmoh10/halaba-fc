@@ -13,6 +13,7 @@ import {
   Layers,
 } from 'lucide-react';
 import { NetVibeSvgEmblem } from './NetVibeLogo';
+import { getSafeExternalUrl, getSafeImageUrl } from '../utils/url';
 
 interface SponsorAutoSliderProps {
   className?: string;
@@ -95,6 +96,8 @@ export const SponsorAutoSlider: React.FC<SponsorAutoSliderProps> = ({
       : currentSponsor.description;
 
   const hasImageError = Boolean(imageErrorMap[currentSponsor.id]);
+  const safeImageUrl = getSafeImageUrl(currentSponsor.imageUrl);
+  const safeWebsiteUrl = getSafeExternalUrl(currentSponsor.websiteUrl);
 
   return (
     <div
@@ -193,7 +196,7 @@ export const SponsorAutoSlider: React.FC<SponsorAutoSliderProps> = ({
 
             {/* Poster / Logo Showcase */}
             <div className="relative z-10 w-full h-40 sm:h-48 md:h-52 flex items-center justify-center rounded-2xl bg-neutral-900/80 border border-neutral-800 p-3 shadow-inner overflow-hidden">
-              {hasImageError ? (
+              {hasImageError || !safeImageUrl ? (
                 /* Fallback poster when image cannot be displayed */
                 <div className="flex flex-col items-center justify-center text-center p-4">
                   {isNetVibe ? (
@@ -213,8 +216,11 @@ export const SponsorAutoSlider: React.FC<SponsorAutoSliderProps> = ({
               ) : (
                 <img
                   key={currentSponsor.id}
-                  src={currentSponsor.imageUrl}
+                  src={safeImageUrl}
                   alt={`${currentSponsor.name} official poster`}
+                  width={260}
+                  height={208}
+                  decoding="async"
                   className="max-h-full max-w-full object-contain filter drop-shadow-md transition-transform duration-500 group-hover:scale-105"
                   onError={() => {
                     setImageErrorMap((prev) => ({ ...prev, [currentSponsor.id]: true }));
@@ -260,9 +266,9 @@ export const SponsorAutoSlider: React.FC<SponsorAutoSliderProps> = ({
               </div>
 
               {/* Sponsor Name */}
-              <h3 className="text-2xl sm:text-3xl font-sports font-black text-white tracking-wide uppercase drop-shadow-sm">
+              <h2 className="text-2xl sm:text-3xl font-sports font-black text-white tracking-wide uppercase drop-shadow-sm">
                 {localizedName}
-              </h3>
+              </h2>
 
               {/* Description / Mission statement */}
               {localizedDesc && (
@@ -283,9 +289,9 @@ export const SponsorAutoSlider: React.FC<SponsorAutoSliderProps> = ({
                 </span>
               </div>
 
-              {currentSponsor.websiteUrl && (
+              {safeWebsiteUrl && (
                 <a
-                  href={currentSponsor.websiteUrl}
+                  href={safeWebsiteUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-2 px-4 py-2 rounded-xl btn-secondary-amber text-white font-sports font-bold text-xs uppercase tracking-wider shadow-lg shadow-red-950/50 transition-all hover:scale-102 active:scale-95 group"
@@ -305,24 +311,28 @@ export const SponsorAutoSlider: React.FC<SponsorAutoSliderProps> = ({
         </div>
 
         {/* Carousel Slide Indicators & Auto-Play Progress Bar */}
-        <div className="bg-neutral-950/70 border-t border-neutral-800/60 px-4 py-2 flex items-center justify-between">
-          <div className="flex items-center gap-1.5">
+        <div className="bg-neutral-950/70 border-t border-neutral-800/60 px-4 py-1.5 flex items-center justify-between">
+          <div className="flex items-center gap-0.5">
             {activeSponsors.map((s, idx) => (
               <button
                 key={s.id}
                 onClick={() => setCurrentIndex(idx)}
-                className={`transition-all duration-300 rounded-full ${
-                  idx === currentIndex
-                    ? 'w-6 h-2 btn-secondary-amber'
-                    : 'w-2 h-2 bg-neutral-700 hover:bg-neutral-500'
-                }`}
+                className="p-2 flex items-center justify-center focus:outline-none"
                 aria-label={`Go to slide ${idx + 1}: ${s.name}`}
-              />
+              >
+                <span
+                  className={`block transition-all duration-300 rounded-full ${
+                    idx === currentIndex
+                      ? 'w-6 h-2 btn-secondary-amber'
+                      : 'w-2 h-2 bg-neutral-600 hover:bg-neutral-400'
+                  }`}
+                />
+              </button>
             ))}
           </div>
 
           <div className="text-xxs text-neutral-400 font-mono flex items-center gap-1">
-            <Layers className="w-3 h-3 text-neutral-500" />
+            <Layers className="w-3 h-3 text-neutral-400" />
             <span>
               {language === 'am' ? 'ስፖንሰር' : 'Sponsor'} {currentIndex + 1} / {totalSponsors}
             </span>

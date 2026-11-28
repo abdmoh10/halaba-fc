@@ -46,7 +46,7 @@ const ALLOWED_ORIGIN_PATTERNS: RegExp[] = [
   /^capacitor:\/\/localhost$/i,
   /^ionic:\/\/localhost$/i,
   /^https:\/\/[a-z0-9-]+\.europe-west2\.run\.app$/i,
-  /^https:\/\/[a-z0-9-]+\.run\.app$/i,
+  /^https:\/\/ais-(?:dev|pre)-[a-z0-9-]+\.[a-z0-9-]+\.run\.app$/i,
 ];
 
 export function resolveAllowedOrigin(request: Request, env?: CloudflareEnv): string | null {
@@ -133,10 +133,15 @@ export function errorResponse(
   headers: Record<string, string> = getPublicCorsHeaders('no-store'),
   extra?: Record<string, unknown>
 ): Response {
+  let publicMessage = message;
+  if (status === 500) {
+    console.error('[API 500 Error]:', message);
+    publicMessage = 'An internal server error occurred. Please try again later.';
+  }
   return new Response(
     JSON.stringify({
       success: false,
-      error: message,
+      error: publicMessage,
       ...(extra || {}),
     }),
     { status, headers }
@@ -211,6 +216,37 @@ export function cleanString(val: unknown, maxLen = 20000): string | null {
 
 export function isValidId(id: unknown): id is string {
   return typeof id === 'string' && /^[a-zA-Z0-9._-]{1,128}$/.test(id.trim());
+}
+
+const SAFE_DATA_IMAGE_REGEX = /^data:image\/(?:png|jpe?g|webp|gif);base64,[a-z0-9+/=\s]+$/i;
+const CONTROL_CHAR_REGEX = /[\u0000-\u001F\u007F]/;
+
+export function sanitizeHttpUrl(val: unknown, maxLen = 512): string | null {
+  const cleaned = cleanString(val, maxLen);
+  if (!cleaned) return '';
+  if (CONTROL_CHAR_REGEX.test(cleaned)) return null;
+  try {
+    const parsed = new URL(cleaned);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return null;
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+export function sanitizeImageUrl(val: unknown, maxLen = 900000): string | null {
+  const cleaned = cleanString(val, maxLen);
+  if (!cleaned) return '';
+  if (CONTROL_CHAR_REGEX.test(cleaned)) return null;
+  if (cleaned.startsWith('/') && !cleaned.startsWith('//')) {
+    return cleaned;
+  }
+  if (cleaned.toLowerCase().startsWith('data:')) {
+    return SAFE_DATA_IMAGE_REGEX.test(cleaned) ? cleaned : null;
+  }
+  return sanitizeHttpUrl(cleaned, maxLen);
 }
 
 export function nowIso(): string {

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import netvibeLogoImg from '../assets/images/netvibe-logo.jpeg';
+import netvibeLogoImg from '../assets/images/netvibe-logo-160.webp';
 import { Language } from '../types';
 
 interface NetVibeLogoProps {
@@ -146,9 +146,11 @@ export const NetVibeLogo: React.FC<NetVibeLogoProps> = ({
           <img
             src={netvibeLogoImg}
             alt="NetVibe Digital Solutions"
+            width={sizeDimensions.px}
+            height={sizeDimensions.px}
             onError={() => setHasError(true)}
             className={`w-full h-full object-contain rounded-lg ${imgClassName}`}
-            loading="eager"
+            loading="lazy"
             decoding="async"
           />
         ) : (

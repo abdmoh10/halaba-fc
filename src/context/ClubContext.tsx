@@ -1,7 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { collection, onSnapshot, addDoc, setDoc, deleteDoc, doc, serverTimestamp } from 'firebase/firestore';
-import { onAuthStateChanged, signInWithEmailAndPassword, signOut, User } from 'firebase/auth';
-import { db, auth, handleFirestoreError, OperationType } from '../firebase';
+import type { User } from 'firebase/auth';
 import { apiFetchJson, adminApiFetchJson } from '../utils/api';
 import {
   Language,
@@ -472,6 +470,12 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const t = useMemo(() => translations[language], [language]);
 
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = language === 'om' ? 'om' : language === 'am' ? 'am' : 'en';
+    }
+  }, [language]);
+
   // Network & Offline Connectivity Listener
   const [isOnline, setIsOnline] = useState<boolean>(() => {
     return typeof navigator !== 'undefined' ? navigator.onLine : true;
@@ -542,7 +546,14 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [adminUser, setAdminUser] = useState<User | null>(null);
   const [isAdminLoggedIn, setIsAdminLoggedIn] = useState<boolean>(false);
   const [adminUsername, setAdminUsername] = useState<string | null>(null);
-  const [isAuthChecking, setIsAuthChecking] = useState<boolean>(true);
+  const isAdminRoute = currentPage === 'admin';
+  const [isAuthChecking, setIsAuthChecking] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const hash = window.location.hash.replace(/^#\/?/, '').toLowerCase();
+    return hash === 'admin' || localStorage.getItem(STORAGE_KEYS.ADMIN_AUTH) === '1';
+  });
+  const authUnsubscribeRef = useRef<(() => void) | null>(null);
+  const authInitializedRef = useRef<boolean>(false);
 
   // Helper to securely verify if a Firebase user has official club administrator rights
   const verifyAdminPrivileges = async (user: User | null): Promise<boolean> => {
@@ -573,28 +584,70 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
-      setIsAuthChecking(true);
-      if (user) {
-        setAdminUser(user);
-        const hasAdminRole = await verifyAdminPrivileges(user);
-        if (hasAdminRole) {
-          setIsAdminLoggedIn(true);
-          setAdminUsername(user.displayName || user.email || 'Admin');
-        } else {
-          // Normal authenticated user (not an administrator)
-          setIsAdminLoggedIn(false);
-          setAdminUsername(null);
-        }
-      } else {
-        setAdminUser(null);
-        setIsAdminLoggedIn(false);
-        setAdminUsername(null);
-      }
+    const hasAdminHint =
+      typeof window !== 'undefined' && localStorage.getItem(STORAGE_KEYS.ADMIN_AUTH) === '1';
+    if (!isAdminRoute && !hasAdminHint) {
       setIsAuthChecking(false);
-    });
+      return;
+    }
+    if (authInitializedRef.current) {
+      return;
+    }
+    authInitializedRef.current = true;
+    let cancelled = false;
+    setIsAuthChecking(true);
 
-    return () => unsubscribe();
+    (async () => {
+      try {
+        const [{ auth }, { onAuthStateChanged }] = await Promise.all([
+          import('../firebase'),
+          import('firebase/auth'),
+        ]);
+        if (cancelled) return;
+        const unsubscribe = onAuthStateChanged(auth, async (user) => {
+          setIsAuthChecking(true);
+          if (user) {
+            setAdminUser(user);
+            const hasAdminRole = await verifyAdminPrivileges(user);
+            if (hasAdminRole) {
+              setIsAdminLoggedIn(true);
+              setAdminUsername(user.displayName || user.email || 'Admin');
+            } else {
+              // Normal authenticated user (not an administrator)
+              setIsAdminLoggedIn(false);
+              setAdminUsername(null);
+            }
+          } else {
+            setAdminUser(null);
+            setIsAdminLoggedIn(false);
+            setAdminUsername(null);
+            try {
+              localStorage.removeItem(STORAGE_KEYS.ADMIN_AUTH);
+            } catch {
+              // ignore
+            }
+          }
+          setIsAuthChecking(false);
+        });
+        authUnsubscribeRef.current = unsubscribe;
+      } catch (err) {
+        console.warn('[ClubContext] Firebase auth initialization notice:', err);
+        setIsAuthChecking(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isAdminRoute]);
+
+  useEffect(() => {
+    return () => {
+      if (authUnsubscribeRef.current) {
+        authUnsubscribeRef.current();
+        authUnsubscribeRef.current = null;
+      }
+    };
   }, []);
 
   const loginAdmin = async (email: string, pass: string): Promise<{ success: boolean; error?: string }> => {
@@ -604,6 +657,10 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     try {
+      const [{ auth }, { signInWithEmailAndPassword }] = await Promise.all([
+        import('../firebase'),
+        import('firebase/auth'),
+      ]);
       const userCredential = await signInWithEmailAndPassword(auth, cleanEmail, pass);
       const user = userCredential.user;
       const hasAdminRole = await verifyAdminPrivileges(user);
@@ -620,6 +677,11 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
         };
       }
 
+      try {
+        localStorage.setItem(STORAGE_KEYS.ADMIN_AUTH, '1');
+      } catch {
+        // ignore
+      }
       setAdminUser(user);
       setIsAdminLoggedIn(true);
       setAdminUsername(user.displayName || user.email || 'Admin');
@@ -648,6 +710,10 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const logoutAdmin = async () => {
     try {
+      const [{ auth }, { signOut }] = await Promise.all([
+        import('../firebase'),
+        import('firebase/auth'),
+      ]);
       await signOut(auth);
     } catch (error) {
       console.warn("Firebase signOut notice:", error);
@@ -1809,57 +1875,76 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return;
     }
 
+    let isActive = true;
+    let unsubscribe: (() => void) | undefined;
+
+    (async () => {
+      const [
+        { db, handleFirestoreError, OperationType },
+        { collection, onSnapshot, setDoc, doc, serverTimestamp },
+      ] = await Promise.all([import('../firebase'), import('firebase/firestore')]);
+      if (!isActive) return;
+
+    if (!isAdminLoggedIn) {
+      return;
+    }
+
     const membershipsRef = collection(db, 'memberships');
-    const unsubscribe = onSnapshot(membershipsRef, async (snapshot) => {
-      if (snapshot.empty) {
-        if (isAdminLoggedIn) {
-          const seeded = localStorage.getItem('hcfc_firestore_memberships_seeded');
-          if (!seeded) {
-            try {
-              for (const m of initialMemberships) {
-                await setDoc(doc(db, 'memberships', m.id), { ...m, updatedAt: serverTimestamp() });
+      unsubscribe = onSnapshot(membershipsRef, async (snapshot) => {
+        if (snapshot.empty) {
+          if (isAdminLoggedIn) {
+            const seeded = localStorage.getItem('hcfc_firestore_memberships_seeded');
+            if (!seeded) {
+              try {
+                for (const m of initialMemberships) {
+                  await setDoc(doc(db, 'memberships', m.id), { ...m, updatedAt: serverTimestamp() });
+                }
+                localStorage.setItem('hcfc_firestore_memberships_seeded', 'true');
+              } catch (err) {
+                console.warn('Could not seed memberships:', err);
               }
-              localStorage.setItem('hcfc_firestore_memberships_seeded', 'true');
-            } catch (err) {
-              console.warn('Could not seed memberships:', err);
             }
           }
+          return;
         }
-        return;
-      }
-      const liveMemberships: MembershipApplication[] = snapshot.docs.map((docSnap) => {
-        const data = docSnap.data();
-        return {
-          id: docSnap.id,
-          referenceNumber: data.referenceNumber || 'HCFC-M1234',
-          fullName: data.fullName || 'Supporter',
-          dateOfBirth: data.dateOfBirth || '2000-01-01',
-          gender: data.gender,
-          phone: data.phone || '',
-          email: data.email,
-          cityOrRegion: data.cityOrRegion || 'Halaba',
-          membershipType: data.membershipType || 'STANDARD',
-          preferredLanguage: data.preferredLanguage || 'en',
-          registeredAt: data.registeredAt || new Date().toISOString(),
-          status: data.status || 'APPROVED',
-          amountPaid: data.amountPaid,
-          tx_ref: data.tx_ref,
-          paymentStatus: data.paymentStatus,
-          paymentDate: data.paymentDate,
-          notes: data.notes,
-        } as MembershipApplication;
+        const liveMemberships: MembershipApplication[] = snapshot.docs.map((docSnap) => {
+          const data = docSnap.data();
+          return {
+            id: docSnap.id,
+            referenceNumber: data.referenceNumber || 'HCFC-M1234',
+            fullName: data.fullName || 'Supporter',
+            dateOfBirth: data.dateOfBirth || '2000-01-01',
+            gender: data.gender,
+            phone: data.phone || '',
+            email: data.email,
+            cityOrRegion: data.cityOrRegion || 'Halaba',
+            membershipType: data.membershipType || 'STANDARD',
+            preferredLanguage: data.preferredLanguage || 'en',
+            registeredAt: data.registeredAt || new Date().toISOString(),
+            status: data.status || 'APPROVED',
+            amountPaid: data.amountPaid,
+            tx_ref: data.tx_ref,
+            paymentStatus: data.paymentStatus,
+            paymentDate: data.paymentDate,
+            notes: data.notes,
+          } as MembershipApplication;
+        });
+        if (liveMemberships.length > 0) {
+          setMemberships(liveMemberships);
+          localStorage.setItem(STORAGE_KEYS.MEMBERSHIPS, JSON.stringify(liveMemberships));
+          localStorage.setItem('hcfc_firestore_memberships_seeded', 'true');
+        }
+      }, (error) => {
+        if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+        console.debug('Firebase real-time memberships notice (offline):', error);
+        handleFirestoreError(error, OperationType.LIST, 'memberships');
       });
-      if (liveMemberships.length > 0) {
-        setMemberships(liveMemberships);
-        localStorage.setItem(STORAGE_KEYS.MEMBERSHIPS, JSON.stringify(liveMemberships));
-        localStorage.setItem('hcfc_firestore_memberships_seeded', 'true');
-      }
-    }, (error) => {
-      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-      console.debug('Firebase real-time memberships notice (offline):', error);
-      handleFirestoreError(error, OperationType.LIST, 'memberships');
-    });
-    return () => unsubscribe();
+    })();
+
+    return () => {
+      isActive = false;
+      if (unsubscribe) unsubscribe();
+    };
   }, [isAdminLoggedIn]);
 
   const submitMembership = async (data: {
@@ -1905,6 +1990,10 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
     localStorage.setItem(STORAGE_KEYS.MEMBERSHIPS, JSON.stringify(updated));
 
     try {
+      const [{ db }, { setDoc, doc, serverTimestamp }] = await Promise.all([
+        import('../firebase'),
+        import('firebase/firestore'),
+      ]);
       await setDoc(doc(db, 'memberships', id), {
         ...newApplication,
         createdAt: serverTimestamp(),
@@ -1912,6 +2001,7 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
     } catch (error) {
       console.error('Firestore submit membership error:', error);
+      const { handleFirestoreError, OperationType } = await import('../firebase');
       handleFirestoreError(error, OperationType.CREATE, `memberships/${id}`);
     }
 
@@ -1956,6 +2046,10 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
     localStorage.setItem(STORAGE_KEYS.MEMBERSHIPS, JSON.stringify(updated));
 
     try {
+      const [{ db }, { setDoc, doc, serverTimestamp }] = await Promise.all([
+        import('../firebase'),
+        import('firebase/firestore'),
+      ]);
       await setDoc(doc(db, 'memberships', id), {
         ...newApplication,
         createdAt: serverTimestamp(),
@@ -1963,6 +2057,7 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
     } catch (error) {
       console.error('Firestore record verified membership error:', error);
+      const { handleFirestoreError, OperationType } = await import('../firebase');
       handleFirestoreError(error, OperationType.CREATE, `memberships/${id}`);
     }
 
@@ -1978,12 +2073,17 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setMemberships(updated);
     localStorage.setItem(STORAGE_KEYS.MEMBERSHIPS, JSON.stringify(updated));
     try {
+      const [{ db }, { setDoc, doc, serverTimestamp }] = await Promise.all([
+        import('../firebase'),
+        import('firebase/firestore'),
+      ]);
       await setDoc(doc(db, 'memberships', id), {
         status,
         updatedAt: serverTimestamp(),
       }, { merge: true });
     } catch (error) {
       console.error('Firestore update membership status error:', error);
+      const { handleFirestoreError, OperationType } = await import('../firebase');
       handleFirestoreError(error, OperationType.UPDATE, `memberships/${id}`);
     }
   };
@@ -1997,9 +2097,14 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setMemberships(updated);
     localStorage.setItem(STORAGE_KEYS.MEMBERSHIPS, JSON.stringify(updated));
     try {
+      const [{ db }, { deleteDoc, doc }] = await Promise.all([
+        import('../firebase'),
+        import('firebase/firestore'),
+      ]);
       await deleteDoc(doc(db, 'memberships', id));
     } catch (error) {
       console.error('Firestore delete membership error:', error);
+      const { handleFirestoreError, OperationType } = await import('../firebase');
       handleFirestoreError(error, OperationType.DELETE, `memberships/${id}`);
     }
   };
@@ -2129,97 +2234,111 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return;
     }
 
-    const productsRef = collection(db, 'products');
+    let isActive = true;
+    let unsubscribe: (() => void) | undefined;
 
-    const unsubscribe = onSnapshot(productsRef, async (snapshot) => {
-      hasLoadedProductsRef.current = true;
-      setIsProductsLoading(false);
-      setProductsSyncError(null);
+    (async () => {
+      const [
+        { db, handleFirestoreError, OperationType },
+        { collection, onSnapshot, setDoc, doc },
+      ] = await Promise.all([import('../firebase'), import('firebase/firestore')]);
+      if (!isActive) return;
 
-      if (snapshot.empty) {
-        if (isAdminLoggedIn) {
-          const hasSeeded = localStorage.getItem('hcfc_firestore_products_seeded');
-          if (!hasSeeded) {
-            try {
-              for (const item of initialShopItems) {
-                await setDoc(doc(db, 'products', item.id), {
-                  name: item.name,
-                  description: item.description,
-                  price: item.price,
-                  imageUrl: item.imageUrl,
-                  availableSizes: item.availableSizes,
-                  category: item.category || 'JERSEY',
-                  inStock: item.inStock !== undefined ? item.inStock : true,
-                  featured: item.featured !== undefined ? item.featured : false,
-                  createdAt: new Date().toISOString(),
-                  updatedAt: new Date().toISOString(),
-                });
+      const productsRef = collection(db, 'products');
+
+      unsubscribe = onSnapshot(productsRef, async (snapshot) => {
+        hasLoadedProductsRef.current = true;
+        setIsProductsLoading(false);
+        setProductsSyncError(null);
+
+        if (snapshot.empty) {
+          if (isAdminLoggedIn) {
+            const hasSeeded = localStorage.getItem('hcfc_firestore_products_seeded');
+            if (!hasSeeded) {
+              try {
+                for (const item of initialShopItems) {
+                  await setDoc(doc(db, 'products', item.id), {
+                    name: item.name,
+                    description: item.description,
+                    price: item.price,
+                    imageUrl: item.imageUrl,
+                    availableSizes: item.availableSizes,
+                    category: item.category || 'JERSEY',
+                    inStock: item.inStock !== undefined ? item.inStock : true,
+                    featured: item.featured !== undefined ? item.featured : false,
+                    createdAt: new Date().toISOString(),
+                    updatedAt: new Date().toISOString(),
+                  });
+                }
+                localStorage.setItem('hcfc_firestore_products_seeded', 'true');
+              } catch (seedErr) {
+                console.warn('Could not auto-seed default products to Firestore:', seedErr);
               }
-              localStorage.setItem('hcfc_firestore_products_seeded', 'true');
-            } catch (seedErr) {
-              console.warn('Could not auto-seed default products to Firestore:', seedErr);
+            } else {
+              setShopItems(initialShopItems);
+              localStorage.setItem(STORAGE_KEYS.SHOP_ITEMS, JSON.stringify(initialShopItems));
             }
           } else {
             setShopItems(initialShopItems);
             localStorage.setItem(STORAGE_KEYS.SHOP_ITEMS, JSON.stringify(initialShopItems));
           }
-        } else {
-          setShopItems(initialShopItems);
-          localStorage.setItem(STORAGE_KEYS.SHOP_ITEMS, JSON.stringify(initialShopItems));
+          return;
         }
-        return;
-      }
 
-      const liveProducts: ShopItem[] = snapshot.docs.map((docSnap) => {
-        const data = docSnap.data();
-        const initialMatch = initialShopItems.find((i) => i.id === docSnap.id);
-        const resolvedImage = initialMatch?.imageUrl || data.imageUrl || ClubImages.jerseyHomeReal;
+        const liveProducts: ShopItem[] = snapshot.docs.map((docSnap) => {
+          const data = docSnap.data();
+          const initialMatch = initialShopItems.find((i) => i.id === docSnap.id);
+          const resolvedImage = initialMatch?.imageUrl || data.imageUrl || ClubImages.jerseyHomeReal;
 
-        return {
-          id: docSnap.id,
-          name: typeof data.name === 'object' && data.name !== null
-            ? { en: data.name.en || '', am: data.name.am || data.name.en || '', om: data.name.om || data.name.en || '' }
-            : (initialMatch ? initialMatch.name : { en: String(data.name || ''), am: String(data.name || ''), om: String(data.name || '') }),
-          description: typeof data.description === 'object' && data.description !== null
-            ? { en: data.description.en || '', am: data.description.am || data.description.en || '', om: data.description.om || data.description.en || '' }
-            : (initialMatch ? initialMatch.description : { en: String(data.description || ''), am: String(data.description || ''), om: String(data.description || '') }),
-          price: typeof data.price === 'number' ? data.price : (initialMatch ? initialMatch.price : (parseFloat(data.price) || 0)),
-          imageUrl: resolvedImage,
-          availableSizes: Array.isArray(data.availableSizes) && data.availableSizes.length > 0 ? data.availableSizes : (initialMatch ? initialMatch.availableSizes : ['S', 'M', 'L', 'XL']),
-          category: (data.category as 'JERSEY' | 'KIT' | 'ACCESSORY') || (initialMatch ? initialMatch.category : 'JERSEY'),
-          inStock: data.inStock !== undefined ? Boolean(data.inStock) : true,
-          featured: Boolean(data.featured) || (initialMatch ? initialMatch.featured : false),
-        };
-      });
+          return {
+            id: docSnap.id,
+            name: typeof data.name === 'object' && data.name !== null
+              ? { en: data.name.en || '', am: data.name.am || data.name.en || '', om: data.name.om || data.name.en || '' }
+              : (initialMatch ? initialMatch.name : { en: String(data.name || ''), am: String(data.name || ''), om: String(data.name || '') }),
+            description: typeof data.description === 'object' && data.description !== null
+              ? { en: data.description.en || '', am: data.description.am || data.description.en || '', om: data.description.om || data.description.en || '' }
+              : (initialMatch ? initialMatch.description : { en: String(data.description || ''), am: String(data.description || ''), om: String(data.description || '') }),
+            price: typeof data.price === 'number' ? data.price : (initialMatch ? initialMatch.price : (parseFloat(data.price) || 0)),
+            imageUrl: resolvedImage,
+            availableSizes: Array.isArray(data.availableSizes) && data.availableSizes.length > 0 ? data.availableSizes : (initialMatch ? initialMatch.availableSizes : ['S', 'M', 'L', 'XL']),
+            category: (data.category as 'JERSEY' | 'KIT' | 'ACCESSORY') || (initialMatch ? initialMatch.category : 'JERSEY'),
+            inStock: data.inStock !== undefined ? Boolean(data.inStock) : true,
+            featured: Boolean(data.featured) || (initialMatch ? initialMatch.featured : false),
+          };
+        });
 
-      initialShopItems.forEach((initItem) => {
-        if (!liveProducts.some((p) => p.id === initItem.id)) {
-          liveProducts.push({ ...initItem });
+        initialShopItems.forEach((initItem) => {
+          if (!liveProducts.some((p) => p.id === initItem.id)) {
+            liveProducts.push({ ...initItem });
+          }
+        });
+
+        liveProducts.sort((a, b) => (b.featured ? 1 : 0) - (a.featured ? 1 : 0));
+
+        setShopItems(liveProducts);
+        try {
+          const cacheSafeProds = liveProducts.map((p) => ({
+            ...p,
+            imageUrl: p.imageUrl?.startsWith('data:') ? '' : p.imageUrl,
+          }));
+          localStorage.setItem(STORAGE_KEYS.SHOP_ITEMS, JSON.stringify(cacheSafeProds));
+        } catch (e) {
+          console.warn('Could not cache shop items in localStorage:', e);
         }
+        localStorage.setItem('hcfc_firestore_products_seeded', 'true');
+      }, (error) => {
+        if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+        console.debug('Firebase real-time products sync notice (offline):', error);
+        setIsProductsLoading(false);
+        setProductsSyncError(error.message);
+        handleFirestoreError(error, OperationType.LIST, 'products');
       });
+    })();
 
-      liveProducts.sort((a, b) => (b.featured ? 1 : 0) - (a.featured ? 1 : 0));
-
-      setShopItems(liveProducts);
-      try {
-        const cacheSafeProds = liveProducts.map((p) => ({
-          ...p,
-          imageUrl: p.imageUrl?.startsWith('data:') ? '' : p.imageUrl,
-        }));
-        localStorage.setItem(STORAGE_KEYS.SHOP_ITEMS, JSON.stringify(cacheSafeProds));
-      } catch (e) {
-        console.warn('Could not cache shop items in localStorage:', e);
-      }
-      localStorage.setItem('hcfc_firestore_products_seeded', 'true');
-    }, (error) => {
-      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-      console.debug('Firebase real-time products sync notice (offline):', error);
-      setIsProductsLoading(false);
-      setProductsSyncError(error.message);
-      handleFirestoreError(error, OperationType.LIST, 'products');
-    });
-
-    return () => unsubscribe();
+    return () => {
+      isActive = false;
+      if (unsubscribe) unsubscribe();
+    };
   }, [useFirestoreProductsFallback, currentPage, isAdminLoggedIn]);
 
   const addShopItem = async (item: Omit<ShopItem, 'id'>) => {
@@ -2252,6 +2371,10 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     try {
+      const [{ db }, { addDoc, collection, serverTimestamp }] = await Promise.all([
+        import('../firebase'),
+        import('firebase/firestore'),
+      ]);
       const docRef = await addDoc(collection(db, 'products'), {
         name: item.name,
         description: item.description,
@@ -2274,6 +2397,7 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return docRef.id;
     } catch (error) {
       console.error('Firestore add product error, falling back locally:', error);
+      const { handleFirestoreError, OperationType } = await import('../firebase');
       handleFirestoreError(error, OperationType.CREATE, 'products');
       const fallbackId = `shop-${Date.now()}`;
       const newItem: ShopItem = { ...item, id: fallbackId };
@@ -2316,6 +2440,10 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     try {
+      const [{ db }, { setDoc, doc, serverTimestamp }] = await Promise.all([
+        import('../firebase'),
+        import('firebase/firestore'),
+      ]);
       const productRef = doc(db, 'products', id);
       await setDoc(productRef, {
         ...updates,
@@ -2327,6 +2455,7 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
       localStorage.setItem(STORAGE_KEYS.SHOP_ITEMS, JSON.stringify(updated));
     } catch (error) {
       console.error('Firestore update product error, falling back locally:', error);
+      const { handleFirestoreError, OperationType } = await import('../firebase');
       handleFirestoreError(error, OperationType.UPDATE, `products/${id}`);
       const updated = shopItems.map((item) => (item.id === id ? { ...item, ...updates } : item));
       setShopItems(updated);
@@ -2362,6 +2491,10 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     try {
+      const [{ db }, { deleteDoc, doc }] = await Promise.all([
+        import('../firebase'),
+        import('firebase/firestore'),
+      ]);
       const productRef = doc(db, 'products', id);
       await deleteDoc(productRef);
 
@@ -2370,6 +2503,7 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
       localStorage.setItem(STORAGE_KEYS.SHOP_ITEMS, JSON.stringify(updated));
     } catch (error) {
       console.error('Firestore delete product error, falling back locally:', error);
+      const { handleFirestoreError, OperationType } = await import('../firebase');
       handleFirestoreError(error, OperationType.DELETE, `products/${id}`);
       const updated = shopItems.filter((item) => item.id !== id);
       setShopItems(updated);
@@ -2405,6 +2539,10 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     try {
+      const [{ db }, { setDoc, doc, serverTimestamp }] = await Promise.all([
+        import('../firebase'),
+        import('firebase/firestore'),
+      ]);
       for (const item of initialShopItems) {
         await setDoc(doc(db, 'products', item.id), {
           name: item.name,
@@ -2867,7 +3005,9 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const sessionKey = 'halaba_sportsdb_app_session_synced_v25';
     const alreadySyncedThisSession = typeof window !== 'undefined' && sessionStorage.getItem(sessionKey) === 'true';
 
-    if (!alreadySyncedThisSession) {
+    if (alreadySyncedThisSession) return;
+
+    const timer = window.setTimeout(() => {
       syncNow(false).then(() => {
         try {
           sessionStorage.setItem(sessionKey, 'true');
@@ -2875,7 +3015,9 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
           // ignore
         }
       });
-    }
+    }, 1500);
+
+    return () => window.clearTimeout(timer);
   }, []);
 
   // Poll live SportsDB updates every 45s while any match is LIVE (or Auto-Sync is enabled)

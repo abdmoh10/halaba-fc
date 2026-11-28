@@ -1,5 +1,3 @@
-import { auth } from '../firebase';
-
 const PRODUCTION_API_BASE_URL = 'https://halaba-fc.pages.dev';
 
 /**
@@ -156,6 +154,7 @@ export async function apiFetchJson<T = Record<string, unknown>>(
 }
 
 export async function getFirebaseAdminAuthHeaders(): Promise<Record<string, string>> {
+  const { auth } = await import('../firebase');
   const currentUser = auth.currentUser;
   if (!currentUser) {
     throw new Error('Unauthorized: No active Firebase administrator session.');

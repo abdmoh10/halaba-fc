@@ -1,5 +1,4 @@
 import React, { useState, useEffect, lazy, Suspense } from 'react';
-import { CapacitorUpdater } from '@capgo/capacitor-updater';
 import { ClubProvider, useClub } from './context/ClubContext';
 import { Navbar } from './components/Navbar';
 import { Footer } from './components/Footer';
@@ -51,15 +50,19 @@ const MainApp: React.FC = () => {
   const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
   const [selectedArticleId, setSelectedArticleId] = useState<string | null>(null);
 
-  // Free Over-The-Air Update: Confirm update stability upon successful mount to prevent rollbacks
+  // Free Over-The-Air Update: Confirm update stability upon successful mount in native Capacitor apps
   useEffect(() => {
+    const isCapacitorNative =
+      typeof window !== 'undefined' &&
+      Boolean((window as any).Capacitor?.isNativePlatform?.());
+    if (!isCapacitorNative) return;
+
     const confirmAppReady = async () => {
       try {
+        const { CapacitorUpdater } = await import('@capgo/capacitor-updater');
         await CapacitorUpdater.notifyAppReady();
-        console.log('[CapacitorUpdater] notifyAppReady() confirmed update stability');
-      } catch (err) {
-        // Gracefully ignored in standard web/dev environments where native plugin is not active
-        console.debug('[CapacitorUpdater] notifyAppReady note:', err);
+      } catch {
+        // Ignored outside native runtime
       }
     };
     confirmAppReady();

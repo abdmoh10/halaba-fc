@@ -14,7 +14,7 @@ export default defineConfig(() => {
       legacy({
         targets: ['defaults', 'not IE 11', 'Android >= 4.4', 'iOS >= 9', 'Chrome >= 49'],
         additionalLegacyPolyfills: ['regenerator-runtime/runtime'],
-        modernPolyfills: true,
+        modernPolyfills: false,
       }),
       VitePWA({
         registerType: 'autoUpdate',
@@ -66,8 +66,9 @@ export default defineConfig(() => {
         },
         workbox: {
           cleanupOutdatedCaches: true,
-          maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,webp,jpg,jpeg}'],
+          maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
+          globPatterns: ['index.html', 'offline.html', 'manifest.webmanifest', 'favicon.png', 'apple-touch-icon.png', 'icon.svg', 'pwa-*.png', 'assets/index-*.{js,css}', 'assets/vendor-react-*.js', 'images/halaba-crest-260.webp', 'images/halaba_stadium_hero_mobile.webp'],
+          globIgnores: ['**/*-legacy-*.js', '**/polyfills-legacy-*.js', '**/HalabaCityFC*.apk'],
           navigateFallbackDenylist: [/^\/api/],
           runtimeCaching: [
             {
@@ -162,7 +163,7 @@ export default defineConfig(() => {
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
     },
     build: {
-      target: 'es2015',
+      target: 'es2020',
       minify: 'terser',
       terserOptions: {
         compress: {

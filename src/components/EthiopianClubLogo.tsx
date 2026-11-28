@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import halabaLogoUrl from '../assets/images/halaba-city-fc-logo.png';
+import halabaLogoUrl from '../assets/images/halaba-crest-260.webp';
 import { HalabaCrest } from './HalabaCrest';
 
 // Official TheSportsDB API strBadge values for Ethiopian Premier League clubs
@@ -246,6 +246,8 @@ export const EthiopianClubLogo: React.FC<EthiopianClubLogoProps> = ({
         <img
           src={badge}
           alt={teamName}
+          width={size}
+          height={size}
           className={`w-full h-full object-contain transition-opacity duration-300 ${
             isLoaded ? 'opacity-100' : 'opacity-80'
           }`}

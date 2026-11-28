@@ -102,7 +102,7 @@ export async function onRequestGet(context?: PagesContext): Promise<Response> {
       JSON.stringify({
         success: false,
         liveFetched: false,
-        error: err?.message || 'Failed to sync standings from TheSportsDB',
+        error: 'Failed to sync standings from TheSportsDB',
       }),
       {
         status: 500,

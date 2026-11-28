@@ -1,6 +1,6 @@
 import { Match, StandingTeam } from '../types';
 import { normalizeEplTeamId } from '../context/ClubContext';
-import halabaLogoUrl from '../assets/images/halaba-city-fc-logo.png';
+import halabaLogoUrl from '../assets/images/halaba-crest-260.webp';
 
 /**
  * Baseline team templates with verified names and official badges

@@ -1,16 +1,19 @@
 import React, { useState } from 'react';
-import halabaLogoBase64 from '../assets/images/halabaLogoBase64';
+
+const HALABA_CREST_URL = './images/halaba-crest-260.webp';
 
 interface HalabaCrestProps {
   className?: string;
   size?: number;
   showGlow?: boolean;
+  priority?: boolean;
 }
 
 export const HalabaCrest: React.FC<HalabaCrestProps> = ({
   className = '',
   size = 64,
   showGlow = false,
+  priority = false,
 }) => {
   const [hasError, setHasError] = useState(false);
 
@@ -32,11 +35,14 @@ export const HalabaCrest: React.FC<HalabaCrestProps> = ({
       
       {!hasError ? (
         <img
-          src={halabaLogoBase64}
+          src={HALABA_CREST_URL}
           alt="HALABA City FC official crest"
+          width={size}
+          height={size}
           className="w-full h-full object-contain drop-shadow-md transition-opacity duration-200 relative z-10"
-          loading="eager"
-          decoding="sync"
+          loading={priority || size >= 64 ? 'eager' : 'lazy'}
+          decoding={priority ? 'sync' : 'async'}
+          fetchPriority={priority ? 'high' : undefined}
           onError={() => setHasError(true)}
         />
       ) : (
