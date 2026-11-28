@@ -42,7 +42,7 @@ export const HalabaCrest: React.FC<HalabaCrestProps> = ({
           className="w-full h-full object-contain drop-shadow-md transition-opacity duration-200 relative z-10"
           loading={priority || size >= 64 ? 'eager' : 'lazy'}
           decoding={priority ? 'sync' : 'async'}
-          fetchPriority={priority ? 'high' : undefined}
+          {...(priority ? ({ fetchpriority: 'high' } as React.ImgHTMLAttributes<HTMLImageElement>) : {})}
           onError={() => setHasError(true)}
         />
       ) : (

@@ -121,7 +121,7 @@ export const HomePage: React.FC<HomePageProps> = ({
             height={720}
             loading="eager"
             decoding="sync"
-            fetchPriority="high"
+            {...({ fetchpriority: 'high' } as React.ImgHTMLAttributes<HTMLImageElement>)}
             className="w-full h-full object-cover object-center"
           />
         </picture>
