@@ -11,7 +11,48 @@
     <meta property="og:title" content="HALABA City FC - Official Club Website" />
     <meta property="og:description" content="Official website of HALABA City FC (Berberewochu / በርበሬዎቹ). Latest news, fixtures, results, league standings, squad, and official supporter membership registration." />
     <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://halabacitysc.com/" />
+    <meta property="og:site_name" content="HALABA City FC" />
+    <meta property="og:image" content="https://halabacitysc.com/pwa-512x512.png" />
+    <meta property="og:image:width" content="512" />
+    <meta property="og:image:height" content="512" />
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="HALABA City FC - Official Club Website" />
+    <meta name="twitter:description" content="Official website of HALABA City FC (Berberewochu / በርበሬዎቹ). Latest news, fixtures, results, league standings, squad, and official supporter membership registration." />
+    <meta name="twitter:image" content="https://halabacitysc.com/pwa-512x512.png" />
+
+    <!-- Schema.org Structured Data for Google Site Logo & Knowledge Graph -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "SportsTeam",
+            "name": "HALABA City FC",
+            "alternateName": ["Berberewochu", "በርበሬዎቹ", "Halaba Ketema FC"],
+            "sport": "Football",
+            "url": "https://halabacitysc.com/",
+            "logo": {
+              "@type": "ImageObject",
+              "url": "https://halabacitysc.com/pwa-512x512.png",
+              "width": 512,
+              "height": 512
+            },
+            "image": "https://halabacitysc.com/pwa-512x512.png",
+            "foundingDate": "1966",
+            "location": {
+              "@type": "Place",
+              "name": "Halaba Kulito, Central Ethiopia"
+            }
+          },
+          {
+            "@type": "WebSite",
+            "name": "HALABA City FC",
+            "url": "https://halabacitysc.com/"
+          }
+        ]
+      }
+    </script>
 
     <!-- Stealth Native PWA Meta Tags -->
     <meta name="theme-color" content="#0a0a0a" />
@@ -22,11 +63,14 @@
     <meta name="application-name" content="HALABA City FC" />
     <meta name="format-detection" content="telephone=no" />
 
-    <!-- Web App & Apple Touch Icons -->
-    <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
+    <!-- Web App, Google Search Favicon & Apple Touch Icons -->
+    <link rel="icon" href="./favicon.ico" sizes="any" />
+    <link rel="shortcut icon" href="./favicon.ico" />
     <link rel="icon" type="image/png" sizes="48x48" href="./favicon.png" />
+    <link rel="icon" type="image/png" sizes="96x96" href="./favicon-96x96.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="./pwa-192x192.png" />
     <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
 
     <!-- Preload Critical Above-the-Fold Hero & Crest Assets -->
     <link rel="preload" as="image" href="./images/halaba_stadium_hero_mobile.webp" media="(max-width: 767px)" fetchpriority="high" />
