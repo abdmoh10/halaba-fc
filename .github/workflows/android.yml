@@ -21,6 +21,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Set up Node.js 22
         uses: actions/setup-node@v4
@@ -52,14 +54,32 @@ jobs:
           cd android
           ./gradlew assembleDebug --no-daemon --stacktrace
 
-      - name: Prepare APK Output
+      - name: Prepare APK & Self-Hosted Manifest
         run: |
           mkdir -p build-output
           cp android/app/build/outputs/apk/debug/app-debug.apk build-output/HalabaCityFC-v1.0-debug.apk
-          echo "APK successfully built:"
-          ls -lh build-output/HalabaCityFC-v1.0-debug.apk
+          cp build-output/HalabaCityFC-v1.0-debug.apk public/HalabaCityFC-v1.0-debug.apk
 
-      - name: Upload APK Artifact
+          SIZE_BYTES=$(stat -c '%s' public/HalabaCityFC-v1.0-debug.apk)
+          SIZE_MB=$(awk "BEGIN {printf \"%.1f MB\", ${SIZE_BYTES}/1048576}")
+          VERSION_TAG="${GITHUB_REF_NAME:-v1.0.${GITHUB_RUN_NUMBER}}"
+          PUBLISHED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+
+          cat <<EOF > public/apk-manifest.json
+          {
+            "version": "${VERSION_TAG}",
+            "fileName": "HalabaCityFC-v1.0-debug.apk",
+            "downloadUrl": "https://halabacitysc.com/HalabaCityFC-v1.0-debug.apk",
+            "sizeBytes": ${SIZE_BYTES},
+            "sizeFormatted": "${SIZE_MB}",
+            "publishedAt": "${PUBLISHED_AT}"
+          }
+          EOF
+
+          ls -lh public/HalabaCityFC-v1.0-debug.apk
+          cat public/apk-manifest.json
+
+      - name: Upload APK Artifact (Private Actions History)
         uses: actions/upload-artifact@v4
         with:
           name: HalabaCityFC-Android-APK
@@ -67,21 +87,11 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Publish to GitHub Releases
-        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: build-output/HalabaCityFC-v1.0-debug.apk
-          tag_name: ${{ github.ref_name || 'v1.0.0' }}
-          name: Halaba City FC Official Android App
-          body: |
-            ### 🌶️ Halaba City FC Official Android App (.apk)
-            
-            Download and install the official Halaba City FC application on your Android phone:
-            - **File**: `HalabaCityFC-v1.0-debug.apk`
-            - Built automatically by GitHub Actions without Android Studio.
-            - Includes live EPL match center, official shop, membership portal, and offline support.
-          draft: false
-          prerelease: false
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish APK & Manifest to Cloudflare Pages via main
+        if: github.ref == 'refs/heads/main'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add public/HalabaCityFC-v1.0-debug.apk public/apk-manifest.json
+          git commit -m "chore(android): update self-hosted APK [skip ci]" || echo "No changes to commit"
+          git push origin HEAD:refs/heads/main

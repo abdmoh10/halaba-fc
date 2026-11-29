@@ -110,7 +110,7 @@ export const HomePage: React.FC<HomePageProps> = ({
   return (
     <div className="space-y-16 pb-16">
       {/* 1. Hero Section */}
-      <section className="relative min-h-[580px] sm:min-h-[660px] flex items-center justify-center overflow-hidden border-b border-red-950/40">
+      <section className="relative min-h-[580px] sm:min-h-[660px] flex items-center justify-center overflow-hidden border-b border-red-950/40 bg-neutral-950">
         {/* Responsive Preloaded Hero Stadium Image + Gradient Overlay */}
         <picture className="absolute inset-0 w-full h-full pointer-events-none z-0" aria-hidden="true">
           <source media="(max-width: 767px)" srcSet="./images/halaba_stadium_hero_mobile.webp" type="image/webp" />

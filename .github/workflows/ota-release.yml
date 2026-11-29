@@ -7,6 +7,9 @@ on:
       - 'src/**'
       - 'public/**'
       - '!public/update-check.json'
+      - '!public/ota/**'
+      - '!public/apk-manifest.json'
+      - '!public/HalabaCityFC-*.apk'
   workflow_dispatch:
 
 permissions:
@@ -18,7 +21,7 @@ concurrency:
 
 jobs:
   build-and-release:
-    name: Build & Publish OTA Update
+    name: Build & Publish Self-Hosted OTA Bundle
     runs-on: ubuntu-latest
 
     steps:
@@ -39,35 +42,21 @@ jobs:
           npm install --legacy-peer-deps
           npm run build
 
-      - name: Step B - Zip contents of dist/ into dist.zip
+      - name: Step B - Package self-hosted OTA bundle into public/ota/dist.zip
         run: |
+          mkdir -p public/ota
+          rm -f public/ota/dist.zip
           cd dist
-          zip -r ../dist.zip .
+          zip -qr ../public/ota/dist.zip . -x "ota/*" "*.apk"
           cd ..
-          ls -lh dist.zip
-          
-      - name: Step C & D - Generate incremental version and create GitHub Release
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ls -lh public/ota/dist.zip
+
+      - name: Step C - Update public/update-check.json for Cloudflare Pages
         run: |
-          VERSION_TAG="v1.0.${{ github.run_number }}"
           VERSION_NUM="1.0.${{ github.run_number }}"
-          echo "VERSION_TAG=${VERSION_TAG}" >> $GITHUB_ENV
-          echo "VERSION_NUM=${VERSION_NUM}" >> $GITHUB_ENV
+          VERSION_TAG="v${VERSION_NUM}"
+          DOWNLOAD_URL="https://halabacitysc.com/ota/dist.zip"
 
-          # Delete existing release via GitHub API if a re-run occurs
-          gh release delete "${VERSION_TAG}" --yes --repo "${{ github.repository }}" 2>/dev/null || true
-
-          echo "Publishing GitHub Release for tag: ${VERSION_TAG}..."
-          gh release create "${VERSION_TAG}" dist.zip \
-            --repo "${{ github.repository }}" \
-            --title "Halaba FC OTA Update ${VERSION_TAG}" \
-            --notes "Automated self-hosted Capgo live update bundle for version ${VERSION_NUM}."
-
-      - name: Step E - Update update-check.json and push to main
-        run: |
-          DOWNLOAD_URL="https://github.com/${{ github.repository }}/releases/download/${VERSION_TAG}/dist.zip"
-          
           echo "Writing updated version ${VERSION_NUM} to public/update-check.json..."
           cat <<EOF > public/update-check.json
           {
@@ -78,8 +67,7 @@ jobs:
 
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add public/update-check.json
-          git commit -m "chore(ota): bump update-check to ${VERSION_TAG} [skip ci]" || echo "No changes to commit"
-          
-          # Target full refspec to resolve branch collisions
+          git add public/ota/dist.zip public/update-check.json
+          git commit -m "chore(ota): publish self-hosted OTA bundle ${VERSION_TAG} [skip ci]" || echo "No changes to commit"
+
           git push origin HEAD:refs/heads/main

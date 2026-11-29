@@ -10,8 +10,8 @@ const config: CapacitorConfig = {
   plugins: {
     CapacitorUpdater: {
       autoUpdate: 'onLaunch',
-      // Point to static update-check file on GitHub raw
-      updateUrl: 'https://raw.githubusercontent.com/abdmalik0/halaba-fc/main/public/update-check.json',
+      // Self-hosted on Cloudflare Pages so OTA works with a private GitHub repository
+      updateUrl: 'https://halabacitysc.com/update-check.json',
       statsUrl: '',
     },
   },

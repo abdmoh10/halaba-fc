@@ -68,8 +68,8 @@ export default defineConfig(() => {
           cleanupOutdatedCaches: true,
           maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
           globPatterns: ['index.html', 'offline.html', 'manifest.webmanifest', 'favicon.png', 'apple-touch-icon.png', 'icon.svg', 'pwa-*.png', 'assets/index-*.{js,css}', 'assets/vendor-react-*.js', 'images/halaba-crest-260.webp', 'images/halaba_stadium_hero_mobile.webp'],
-          globIgnores: ['**/*-legacy-*.js', '**/polyfills-legacy-*.js', '**/HalabaCityFC*.apk'],
-          navigateFallbackDenylist: [/^\/api/],
+          globIgnores: ['**/*-legacy-*.js', '**/polyfills-legacy-*.js', '**/HalabaCityFC*.apk', '**/ota/**'],
+          navigateFallbackDenylist: [/^\/api/, /\/sitemap\.xml$/i, /\/robots\.txt$/i],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
@@ -149,9 +149,10 @@ export default defineConfig(() => {
       }),
     ],
     optimizeDeps: {
-      include: ['firebase/app', 'firebase/firestore', 'firebase/auth'],
+      include: ['react', 'react-dom', 'react/jsx-runtime', 'firebase/app', 'firebase/firestore', 'firebase/auth'],
     },
     resolve: {
+      dedupe: ['react', 'react-dom'],
       alias: {
         '@': fileURLToPath(new URL('./src', import.meta.url)),
       },

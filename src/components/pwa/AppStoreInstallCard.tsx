@@ -9,7 +9,6 @@ import {
   PlusSquare,
   X,
   CheckCircle2,
-  ExternalLink,
   ShieldCheck,
   Smartphone,
   Sparkles,
@@ -29,10 +28,10 @@ interface LatestApkInfo {
 }
 
 const DEFAULT_APK: LatestApkInfo = {
-  downloadUrl: 'https://github.com/Abdmalik0/halaba-fc/releases/download/v1.0/HalabaCityFC-v1.0-debug.apk',
+  downloadUrl: 'https://halabacitysc.com/HalabaCityFC-v1.0-debug.apk',
   fileName: 'HalabaCityFC-v1.0-debug.apk',
-  version: 'v1.0',
-  sizeFormatted: '22.3 MB',
+  version: 'v1.0.32',
+  sizeFormatted: '4.1 MB',
 };
 
 export const AppStoreInstallCard: React.FC<AppStoreInstallCardProps> = ({
@@ -41,11 +40,6 @@ export const AppStoreInstallCard: React.FC<AppStoreInstallCardProps> = ({
 }) => {
   const { language } = useClub();
   const { isInstalled, isIOS } = usePWAInstall();
-
-  // If the app is already installed on mobile, remove it from the screen completely
-  if (isInstalled) {
-    return null;
-  }
 
   // Active OS choice: 'android' or 'ios'
   const [selectedOS, setSelectedOS] = useState<'android' | 'ios'>(() => {
@@ -56,8 +50,9 @@ export const AppStoreInstallCard: React.FC<AppStoreInstallCardProps> = ({
   const [apkInfo, setApkInfo] = useState<LatestApkInfo>(DEFAULT_APK);
   const [isResolving, setIsResolving] = useState(false);
 
-  // Fetch latest APK info from GitHub via our server API with fallback
+  // Fetch latest APK info from Cloudflare /api/latest-apk with self-hosted /apk-manifest.json fallback
   useEffect(() => {
+    if (isInstalled) return;
     let isMounted = true;
 
     const fetchLatestApk = async () => {
@@ -76,36 +71,25 @@ export const AppStoreInstallCard: React.FC<AppStoreInstallCardProps> = ({
           }
         }
       } catch (err) {
-        console.debug('Failed to fetch from /api/latest-apk, checking GitHub directly:', err);
+        console.debug('Failed to fetch from /api/latest-apk, checking /apk-manifest.json:', err);
       }
 
-      // Direct GitHub API fallback
+      // Self-hosted Cloudflare Pages manifest fallback
       try {
-        const ghRes = await fetch('https://api.github.com/repos/Abdmalik0/halaba-fc/releases', {
-          headers: { Accept: 'application/vnd.github.v3+json' },
-        });
-        if (ghRes.ok) {
-          const releases = await ghRes.json();
-          if (Array.isArray(releases)) {
-            for (const rel of releases) {
-              const asset = rel.assets?.find((a: any) =>
-                typeof a?.name === 'string' && a.name.toLowerCase().endsWith('.apk')
-              );
-              if (asset && isMounted) {
-                const mb = (asset.size / (1024 * 1024)).toFixed(1);
-                setApkInfo({
-                  downloadUrl: asset.browser_download_url,
-                  fileName: asset.name,
-                  version: rel.tag_name || 'Latest',
-                  sizeFormatted: `${mb} MB`,
-                });
-                return;
-              }
-            }
+        const manifestRes = await fetch(resolveApiUrl('/apk-manifest.json'));
+        if (manifestRes.ok) {
+          const data = await manifestRes.json();
+          if (data && data.downloadUrl && isMounted) {
+            setApkInfo({
+              downloadUrl: data.downloadUrl,
+              fileName: data.fileName || DEFAULT_APK.fileName,
+              version: data.version || DEFAULT_APK.version,
+              sizeFormatted: data.sizeFormatted || DEFAULT_APK.sizeFormatted,
+            });
           }
         }
       } catch (err) {
-        console.debug('Direct GitHub API check skipped/rate-limited:', err);
+        console.debug('APK manifest fallback notice:', err);
       }
     };
 
@@ -114,9 +98,14 @@ export const AppStoreInstallCard: React.FC<AppStoreInstallCardProps> = ({
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [isInstalled]);
 
-  // One-click direct latest APK download handler from GitHub
+  // If the app is already installed on mobile, remove it from the screen completely
+  if (isInstalled) {
+    return null;
+  }
+
+  // One-click direct latest APK download handler
   const handleDownloadAPK = async () => {
     setIsResolving(true);
     setDownloadStarted(true);
@@ -125,8 +114,7 @@ export const AppStoreInstallCard: React.FC<AppStoreInstallCardProps> = ({
     let targetFileName = apkInfo.fileName;
 
     try {
-      // Perform quick verification or use existing resolved URL
-      if (!targetUrl || targetUrl === '/HalabaCityFC-v1.0-debug.apk') {
+      if (!targetUrl) {
         const res = await fetch(resolveApiUrl('/api/latest-apk'));
         if (res.ok) {
           const data = await res.json();
@@ -137,7 +125,6 @@ export const AppStoreInstallCard: React.FC<AppStoreInstallCardProps> = ({
         }
       }
     } catch {
-      // Fallback to default verified GitHub APK URL
       targetUrl = DEFAULT_APK.downloadUrl;
     } finally {
       setIsResolving(false);
@@ -243,7 +230,7 @@ export const AppStoreInstallCard: React.FC<AppStoreInstallCardProps> = ({
                     {apkInfo.sizeFormatted}
                   </span>
                   <span className="text-xxs text-neutral-400">
-                    {language === 'am' ? 'ይፋዊ የGitHub ስራ' : 'GitHub Actions Release'}
+                    {language === 'am' ? 'ይፋዊ የክለብ ስሪት' : 'Official Club Release'}
                   </span>
                 </div>
               </div>
@@ -261,7 +248,7 @@ export const AppStoreInstallCard: React.FC<AppStoreInstallCardProps> = ({
                 )}
                 <span>
                   {isResolving
-                    ? (language === 'am' ? 'ፋይሉን በማገናኘት ላይ...' : 'Connecting to GitHub...')
+                    ? (language === 'am' ? 'ፋይሉን በማዘጋጀት ላይ...' : 'Preparing Download...')
                     : (language === 'am' ? 'አሁን አውርድ (Direct APK Download)' : 'Download Android APK')}
                 </span>
               </button>
@@ -303,18 +290,6 @@ export const AppStoreInstallCard: React.FC<AppStoreInstallCardProps> = ({
                 </div>
               </div>
 
-              {/* Secondary link to GitHub Releases */}
-              <div className="pt-2 text-center">
-                <a
-                  href="https://github.com/Abdmalik0/halaba-fc/releases"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 text-xxs text-neutral-400 hover:text-white transition-colors"
-                >
-                  <ExternalLink className="w-3 h-3 text-neutral-500" />
-                  <span>{language === 'am' ? 'በGitHub Releases ለማየት' : 'View GitHub Releases & Workflow'}</span>
-                </a>
-              </div>
             </div>
           </div>
         )}
