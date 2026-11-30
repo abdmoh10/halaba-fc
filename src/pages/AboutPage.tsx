@@ -16,12 +16,10 @@ import {
 import {
   getLocalizedPersonName,
   getLocalizedPosition,
-  getLocalizedRole,
-  getLocalizedDepartment
 } from '../utils/localization';
 
 export const AboutPage: React.FC = () => {
-  const { t, language, clubInfo, players, staff } = useClub();
+  const { t, language, clubInfo, players } = useClub();
   const [squadFilter, setSquadFilter] = useState<string>('ALL');
 
   const filteredPlayers = players.filter((p) => {
@@ -263,44 +261,6 @@ export const AboutPage: React.FC = () => {
                 </h4>
                 <span className="inline-block mt-1 px-2.5 py-0.5 rounded text-xxs font-bold uppercase bg-neutral-950 text-emerald-400 border border-neutral-800">
                   {getLocalizedPosition(player.position, language)}
-                </span>
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* 6. Management & Staff */}
-      <div className="space-y-6">
-        <div className="pb-4 border-b border-neutral-800">
-          <h2 className="font-sports font-black text-3xl sm:text-4xl text-white uppercase tracking-wider">
-            {t.managementTitle}
-          </h2>
-          <p className="text-xs sm:text-sm text-neutral-400 mt-1">
-            {language === 'am'
-              ? 'ክለቡን በብቃት የሚመሩ አስተዳዳሪዎች እና የቴክኒክ አሰልጣኞች።'
-              : 'Dedicated leadership and technical experts guiding Halaba City FC.'}
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {staff.map((member) => (
-            <div
-              key={member.id}
-              className="bg-neutral-900 border border-neutral-800 rounded-2xl p-5 flex items-start gap-4 shadow-lg"
-            >
-              <div className="w-12 h-12 rounded-xl bg-neutral-950 border border-neutral-800 flex items-center justify-center text-red-400 font-sports font-black text-lg shrink-0">
-                {member.name.charAt(0)}
-              </div>
-              <div className="min-w-0">
-                <h4 className="font-bold text-base text-white truncate">
-                  {getLocalizedPersonName(member.name, language)}
-                </h4>
-                <p className="text-xs text-amber-400 font-medium mt-0.5">
-                  {getLocalizedRole(member.role, language)}
-                </p>
-                <span className="inline-block mt-2 px-2 py-0.5 rounded text-xxs font-semibold uppercase bg-neutral-950 text-neutral-400 border border-neutral-800">
-                  {getLocalizedDepartment(member.department, language)}
                 </span>
               </div>
             </div>

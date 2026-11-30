@@ -7,8 +7,6 @@ import {
   Clock,
   MapPin,
   ChevronRight,
-  Filter,
-  Flame
 } from 'lucide-react';
 import {
   getLocalizedTeamName,
@@ -28,11 +26,9 @@ export const FixturesPage: React.FC<FixturesPageProps> = ({ onOpenMatchModal }) 
     t,
     language,
     matches,
-    isOnline,
   } = useClub();
 
   const [activeTab, setActiveTab] = useState<'ALL' | 'UPCOMING' | 'RESULTS'>('ALL');
-  const [selectedComp, setSelectedComp] = useState<string>('ALL');
 
   // Helper to strictly identify Halaba City FC matches
   const isHalabaMatch = (m: any): boolean =>
@@ -48,9 +44,6 @@ export const FixturesPage: React.FC<FixturesPageProps> = ({ onOpenMatchModal }) 
 
   // Strictly Halaba City FC matches only
   const halabaMatches = matches.filter(isHalabaMatch);
-
-  // Competitions list
-  const competitionList = Array.from(new Set(halabaMatches.map((m) => m.competition)));
 
   // Helper to parse match date/time timestamp robustly
   const getMatchTimestamp = (m: { date?: string; kickoffTime?: string }): number => {
@@ -70,7 +63,6 @@ export const FixturesPage: React.FC<FixturesPageProps> = ({ onOpenMatchModal }) 
   const filteredMatches = halabaMatches.filter((m) => {
     if (activeTab === 'UPCOMING' && m.status !== 'UPCOMING') return false;
     if (activeTab === 'RESULTS' && m.status !== 'FINISHED') return false;
-    if (selectedComp !== 'ALL' && m.competition !== selectedComp) return false;
     return true;
   });
 
@@ -92,42 +84,6 @@ export const FixturesPage: React.FC<FixturesPageProps> = ({ onOpenMatchModal }) 
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-8">
-      {/* EPL Official Status Banner */}
-      <div className="bg-gradient-to-r from-red-950 via-neutral-900 to-emerald-950 border border-red-800/60 p-5 rounded-2xl flex flex-col md:flex-row items-center justify-between gap-4 shadow-xl">
-        <div className="flex items-center gap-4">
-          <div className="p-2.5 rounded-xl bg-red-600/20 border border-red-500/40 text-red-400">
-            <Flame className="w-6 h-6 text-red-400" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="font-sports font-bold text-xs uppercase px-2 py-0.5 rounded bg-red-600 text-white">
-                {t.officialEplFixtures}
-              </span>
-              <span className="text-xs text-neutral-400">
-                {t.eplCampaign}
-              </span>
-              {!isOnline ? (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-950 border border-amber-800 text-amber-300 text-xxs font-bold">
-                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-                  {language === 'am' ? 'ከመስመር ውጭ (የተቀመጠ)' : 'Offline Cache'}
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-950 border border-emerald-800 text-emerald-400 text-xxs font-bold">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                  {language === 'am' ? 'የቀጥታ' : 'Live Sync'}
-                </span>
-              )}
-            </div>
-            <h3 className="font-sports font-black text-xl text-white uppercase tracking-wider mt-1">
-              {t.matchScheduleHeadline}
-            </h3>
-            <p className="text-xs sm:text-sm text-neutral-300">
-              {t.liveAutoUpdateDesc}
-            </p>
-          </div>
-        </div>
-      </div>
-
       {/* Page Header */}
       <div className="bg-gradient-to-r from-neutral-900 via-neutral-900 to-neutral-950 p-6 sm:p-8 rounded-2xl border border-neutral-800 shadow-xl">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -142,11 +98,6 @@ export const FixturesPage: React.FC<FixturesPageProps> = ({ onOpenMatchModal }) 
             <p className="text-neutral-400 text-sm mt-1 max-w-xl">{t.fixturesSubtitle}</p>
           </div>
 
-          <div className="flex items-center gap-2">
-            <span className="px-3 py-1.5 rounded-lg bg-neutral-800 border border-neutral-700 text-xs font-semibold text-neutral-300">
-              {sortedMatches.length} {t.matchesShown}
-            </span>
-          </div>
         </div>
 
         {/* Filter Controls */}
@@ -183,23 +134,6 @@ export const FixturesPage: React.FC<FixturesPageProps> = ({ onOpenMatchModal }) 
             >
               {t.filterResults}
             </button>
-          </div>
-
-          {/* Competition Selector */}
-          <div className="flex items-center gap-2">
-            <Filter className="w-4 h-4 text-neutral-400" />
-            <select
-              value={selectedComp}
-              onChange={(e) => setSelectedComp(e.target.value)}
-              className="bg-neutral-950 border border-neutral-800 text-neutral-200 text-xs sm:text-sm rounded-lg px-3 py-2 focus:outline-none focus:border-red-500 font-medium"
-            >
-              <option value="ALL">{t.allCompetitions}</option>
-              {competitionList.map((comp) => (
-                <option key={comp} value={comp}>
-                  {getLocalizedCompetition(comp, language)}
-                </option>
-              ))}
-            </select>
           </div>
         </div>
       </div>

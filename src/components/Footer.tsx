@@ -8,7 +8,6 @@ import {
   Mail,
   Clock,
   ExternalLink,
-  ShieldCheck,
   Send
 } from 'lucide-react';
 import { getSafeExternalUrl } from '../utils/url';
@@ -58,17 +57,6 @@ export const Footer: React.FC = () => {
                   {language === 'am' ? 'በ1966 ዓ.ም ተመሰረተ' : 'Founded 1966'}
                 </p>
               </div>
-            </div>
-
-            <p className="text-sm text-neutral-400 leading-relaxed">
-              {t.footerAboutClub}
-            </p>
-
-            <div className="pt-2">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-red-950/80 text-red-300 border border-red-800/60">
-                <ShieldCheck className="w-3.5 h-3.5 text-red-400" />
-                {t.footerMotto}
-              </span>
             </div>
           </div>
 
