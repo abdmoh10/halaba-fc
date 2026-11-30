@@ -1,6 +1,11 @@
 import React, { createContext, useContext, useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import type { User } from 'firebase/auth';
-import { apiFetchJson, adminApiFetchJson } from '../utils/api';
+import {
+  apiFetchJson,
+  adminApiFetchJson,
+  isServiceLimitLikeResult,
+  isFirestoreLimitError,
+} from '../utils/api';
 import {
   Language,
   ClubInfo,
@@ -227,12 +232,9 @@ export const VALID_EPL_18_TEAM_IDS = new Set<string>([
 
 try {
   if (typeof window !== 'undefined') {
+    localStorage.removeItem('halaba_official_epl_standings_v27_all18_rd7');
     localStorage.removeItem('halaba_official_epl_standings_v26_all18_rd6');
     localStorage.removeItem('halaba_official_epl_standings_v25_all18_verified');
-    localStorage.removeItem('halaba_official_epl_standings_v22_sportsdb');
-    localStorage.removeItem('halaba_official_epl_standings_v21_sportsdb');
-    localStorage.removeItem('halaba_official_epl_standings_v20_sportsdb');
-    localStorage.removeItem('halaba_official_epl_standings_v19_sportsdb');
     localStorage.removeItem('halaba_official_epl_standings_v16_18_teams');
     localStorage.removeItem('halaba_official_epl_standings_v12_real_table');
     localStorage.removeItem('halaba_official_epl_standings_v7_canonical');
@@ -242,7 +244,6 @@ try {
     localStorage.removeItem('halaba_matches_epl_2026_27_v19');
     localStorage.removeItem('halaba_matches_epl_2026_27_v18');
     localStorage.removeItem('halaba_standings_epl_2026_27');
-    localStorage.removeItem('halaba_standings_sportsdb_v2');
     localStorage.removeItem('hcfc_firestore_standings_seeded');
     localStorage.removeItem('hcfc_firestore_standings_seeded_v2');
     localStorage.removeItem('hcfc_firestore_standings_seeded_v3');
@@ -443,7 +444,7 @@ const STORAGE_KEYS = {
   LANG: 'halaba_lang',
   CLUB: 'halaba_club_info_epl_26_27',
   MATCHES: 'halaba_matches_epl_2026_27_v20',
-  STANDINGS: 'halaba_official_epl_standings_v27_all18_rd7',
+  STANDINGS: 'halaba_official_epl_standings_v28_all18_rd7',
   NEWS: 'halaba_news_epl_2026_27',
   PLAYERS: 'halaba_players',
   STAFF: 'halaba_staff',
@@ -454,6 +455,24 @@ const STORAGE_KEYS = {
   ADMIN_AUTH: 'halaba_admin_auth',
   SPONSORS: 'halaba_sponsors_v2',
 };
+
+function safeReadStorageJson<T>(key: string, fallback: T): T {
+  try {
+    const saved = localStorage.getItem(key);
+    if (!saved) return fallback;
+    return JSON.parse(saved) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function safeWriteStorage(key: string, value: unknown): void {
+  try {
+    localStorage.setItem(key, typeof value === 'string' ? value : JSON.stringify(value));
+  } catch {
+    // Ignore localStorage quota or restricted storage errors
+  }
+}
 
 export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   // Language
@@ -475,6 +494,14 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
       document.documentElement.lang = language === 'om' ? 'om' : language === 'am' ? 'am' : 'en';
     }
   }, [language]);
+
+  const isProviderMountedRef = useRef<boolean>(true);
+  useEffect(() => {
+    isProviderMountedRef.current = true;
+    return () => {
+      isProviderMountedRef.current = false;
+    };
+  }, []);
 
   // Network & Offline Connectivity Listener
   const [isOnline, setIsOnline] = useState<boolean>(() => {
@@ -500,28 +527,39 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, []);
 
-  // Routing (Hash / Memory Routing for local WebViews and PWAs)
-  const getInitialPage = (): PageRoute => {
-    if (typeof window !== 'undefined' && window.location.hash) {
-      const hash = window.location.hash.replace(/^#\/?/, '').toLowerCase() as PageRoute;
-      const validPages: PageRoute[] = ['home', 'fixtures', 'standings', 'news', 'membership', 'shop', 'about', 'contact', 'admin'];
+  // Routing (Supports both clean SEO paths like /standings and hash routing for WebViews/PWAs)
+  const validPages: PageRoute[] = ['home', 'fixtures', 'standings', 'news', 'membership', 'shop', 'about', 'contact', 'admin'];
+
+  const resolvePageFromLocation = (): PageRoute => {
+    if (typeof window === 'undefined') return 'home';
+    if (window.location.hash) {
+      const hash = window.location.hash.replace(/^#\/?/, '').split('?')[0].toLowerCase() as PageRoute;
       if (validPages.includes(hash)) return hash;
     }
+    const cleanPath = window.location.pathname.replace(/^\/+|\/+$/g, '').toLowerCase() as PageRoute;
+    if (validPages.includes(cleanPath)) return cleanPath;
     return 'home';
   };
 
-  const [currentPage, setCurrentPageState] = useState<PageRoute>(getInitialPage);
+  const [currentPage, setCurrentPageState] = useState<PageRoute>(resolvePageFromLocation);
+  const currentPageRef = useRef<PageRoute>(currentPage);
+  currentPageRef.current = currentPage;
   const [selectedArticleId, setSelectedArticleId] = useState<string | null>(null);
   const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
 
   const setCurrentPage = useCallback((page: PageRoute) => {
     setCurrentPageState(page);
     if (typeof window !== 'undefined') {
+      const cleanPath = window.location.pathname.replace(/^\/+|\/+$/g, '').toLowerCase() as PageRoute;
+      const basePath = validPages.includes(cleanPath) ? '/' : window.location.pathname;
       if (page === 'home') {
-        if (window.location.hash) {
-          history.replaceState(null, '', window.location.pathname + window.location.search);
+        if (window.location.hash || validPages.includes(cleanPath)) {
+          history.replaceState(null, '', basePath + window.location.search);
         }
       } else {
+        if (validPages.includes(cleanPath) && cleanPath !== page) {
+          history.replaceState(null, '', '/' + window.location.search);
+        }
         window.location.hash = page;
       }
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -529,28 +567,52 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   useEffect(() => {
-    const handleHashChange = () => {
-      const hash = window.location.hash.replace(/^#\/?/, '').toLowerCase() as PageRoute;
-      const validPages: PageRoute[] = ['home', 'fixtures', 'standings', 'news', 'membership', 'shop', 'about', 'contact', 'admin'];
-      if (validPages.includes(hash)) {
-        setCurrentPageState(hash);
-      } else if (!hash) {
-        setCurrentPageState('home');
-      }
+    const syncFromLocation = () => {
+      setCurrentPageState(resolvePageFromLocation());
     };
-    window.addEventListener('hashchange', handleHashChange);
-    return () => window.removeEventListener('hashchange', handleHashChange);
+    window.addEventListener('hashchange', syncFromLocation);
+    window.addEventListener('popstate', syncFromLocation);
+    return () => {
+      window.removeEventListener('hashchange', syncFromLocation);
+      window.removeEventListener('popstate', syncFromLocation);
+    };
   }, []);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const pageTitles: Record<PageRoute, string> = {
+      home: 'HALABA City FC (ሀላባ ከተማ እግርኳስ ክለብ) - Official Club Website',
+      standings: 'League Standings & Table (ደረጃ) - HALABA City FC | ሀላባ ከተማ',
+      fixtures: 'Fixtures & Live Results (ጨዋታዎች) - HALABA City FC | ሀላባ ከተማ',
+      news: 'Club News & Updates (ዜናዎች) - HALABA City FC | ሀላባ ከተማ',
+      membership: 'Supporter Membership (አባልነት) - HALABA City FC | ሀላባ ከተማ',
+      shop: 'Official Club Shop (የክለብ ሱቅ) - HALABA City FC | ሀላባ ከተማ',
+      about: 'Squad, Staff & Club History (ስለ ክለቡ) - HALABA City FC | ሀላባ ከተማ',
+      contact: 'Contact Us (ያግኙን) - HALABA City FC | ሀላባ ከተማ',
+      admin: 'Club Admin Portal - HALABA City FC',
+    };
+    document.title = pageTitles[currentPage] || pageTitles.home;
+
+    const canonicalEl = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+    if (canonicalEl) {
+      canonicalEl.href = currentPage === 'home' || currentPage === 'admin'
+        ? 'https://halabacitysc.com/'
+        : `https://halabacitysc.com/${currentPage}`;
+    }
+  }, [currentPage]);
 
   // Admin Auth using Firebase Authentication with Custom Claims & Verified Role
   const [adminUser, setAdminUser] = useState<User | null>(null);
   const [isAdminLoggedIn, setIsAdminLoggedIn] = useState<boolean>(false);
+  const isAdminLoggedInRef = useRef<boolean>(false);
+  isAdminLoggedInRef.current = isAdminLoggedIn;
   const [adminUsername, setAdminUsername] = useState<string | null>(null);
   const isAdminRoute = currentPage === 'admin';
   const [isAuthChecking, setIsAuthChecking] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     const hash = window.location.hash.replace(/^#\/?/, '').toLowerCase();
-    return hash === 'admin' || localStorage.getItem(STORAGE_KEYS.ADMIN_AUTH) === '1';
+    const cleanPath = window.location.pathname.replace(/^\/+|\/+$/g, '').toLowerCase();
+    return hash === 'admin' || cleanPath === 'admin' || localStorage.getItem(STORAGE_KEYS.ADMIN_AUTH) === '1';
   });
   const authUnsubscribeRef = useRef<(() => void) | null>(null);
   const authInitializedRef = useRef<boolean>(false);
@@ -728,39 +790,33 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [d1SyncError, setD1SyncError] = useState<string | null>(null);
 
   // Club Info (Cloudflare D1 backed with localStorage offline fallback)
-  const [clubInfo, setClubInfo] = useState<ClubInfo>(() => {
-    const saved = localStorage.getItem(STORAGE_KEYS.CLUB);
-    return saved ? JSON.parse(saved) : initialClubInfo;
-  });
+  const [clubInfo, setClubInfo] = useState<ClubInfo>(() =>
+    safeReadStorageJson<ClubInfo>(STORAGE_KEYS.CLUB, initialClubInfo)
+  );
+
+  const loadClubSettings = useCallback(async () => {
+    const res = await apiFetchJson<{
+      success: boolean;
+      configured?: boolean;
+      clubInfo?: ClubInfo | null;
+    }>('/api/club-settings');
+
+    if (!isProviderMountedRef.current) return;
+    if (!res.ok) {
+      if (!isServiceLimitLikeResult(res) && isAdminLoggedInRef.current) {
+        setD1SyncError(res.error || 'Failed to load club settings from D1.');
+      }
+      return;
+    }
+    if (res.ok && res.data?.configured && res.data.clubInfo && res.data.clubInfo.name) {
+      setClubInfo(res.data.clubInfo);
+      safeWriteStorage(STORAGE_KEYS.CLUB, res.data.clubInfo);
+    }
+  }, []);
 
   useEffect(() => {
-    let isMounted = true;
-    const loadClubSettings = async () => {
-      const res = await apiFetchJson<{
-        success: boolean;
-        configured?: boolean;
-        clubInfo?: ClubInfo | null;
-      }>('/api/club-settings');
-
-      if (!isMounted) return;
-      if (!res.ok && !res.isHtmlFallback && !res.isOffline) {
-        setD1SyncError(res.error || 'Failed to load club settings from D1.');
-        return;
-      }
-      if (res.ok && res.data?.configured && res.data.clubInfo && res.data.clubInfo.name) {
-        setClubInfo(res.data.clubInfo);
-        try {
-          localStorage.setItem(STORAGE_KEYS.CLUB, JSON.stringify(res.data.clubInfo));
-        } catch {
-          // Ignore storage quota errors
-        }
-      }
-    };
-    loadClubSettings();
-    return () => {
-      isMounted = false;
-    };
-  }, []);
+    void loadClubSettings();
+  }, [loadClubSettings]);
 
   const updateClubInfo = async (info: ClubInfo): Promise<void> => {
     if (!isAdminLoggedIn) {
@@ -820,81 +876,77 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const d1MatchesPromiseRef = useRef<Promise<Match[] | null> | null>(null);
 
   // Load matches from Cloudflare D1 API (authoritative source of truth)
-  useEffect(() => {
-    let isMounted = true;
-    const loadMatchesFromD1 = async (): Promise<Match[] | null> => {
-      const res = await apiFetchJson<{ success: boolean; matches: any[] }>('/api/matches');
-      if (!isMounted) return null;
+  const loadMatchesFromD1 = useCallback(async (): Promise<Match[] | null> => {
+    const res = await apiFetchJson<{ success: boolean; matches: any[] }>('/api/matches');
+    if (!isProviderMountedRef.current) return null;
 
-      if (!res.ok) {
-        if (!res.isHtmlFallback && !res.isOffline) {
-          setD1SyncError(res.error || 'Failed to load matches from D1.');
-        }
-        return null;
+    if (!res.ok) {
+      if (!isServiceLimitLikeResult(res) && isAdminLoggedInRef.current) {
+        setD1SyncError(res.error || 'Failed to load matches from D1.');
       }
+      return null;
+    }
 
-      if (!res.data || !Array.isArray(res.data.matches) || res.data.matches.length === 0) {
-        return [];
+    if (!res.data || !Array.isArray(res.data.matches) || res.data.matches.length === 0) {
+      return [];
+    }
+
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const liveMatches: Match[] = res.data.matches
+      .map((data: any) => {
+        const hasValidScore =
+          data.score &&
+          typeof data.score.home === 'number' &&
+          typeof data.score.away === 'number';
+        const normalizedStatus: Match['status'] =
+          data.status === 'UPCOMING' &&
+          hasValidScore &&
+          typeof data.date === 'string' &&
+          data.date < todayIso
+            ? 'FINISHED'
+            : data.status || 'UPCOMING';
+
+        return {
+          id: data.id,
+          competition: data.competition || 'ETHIOPIAN_PREMIER_LEAGUE',
+          competitionName: data.competitionName || 'Ethiopian Premier League',
+          date: data.date || '',
+          kickoffTime: data.kickoffTime || '15:00',
+          venue: data.venue || 'Hawassa University Stadium',
+          homeTeam: data.homeTeam || { id: 'halaba', name: 'Halaba Ketema', isHalaba: true },
+          awayTeam: data.awayTeam || { id: 'away', name: 'Away Team', isHalaba: false },
+          status: normalizedStatus,
+          score: data.score,
+          halftimeScore: data.halftimeScore,
+          round: data.round,
+          attendance: data.attendance,
+          referee: data.referee,
+          scorers: data.scorers,
+          summary: data.summary || '',
+          liveMinute: data.liveMinute,
+          livePeriod: data.livePeriod,
+          liveEvents: data.liveEvents,
+        } as Match;
+      })
+      .filter(isHalabaMatch);
+
+    liveMatches.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+
+    if (liveMatches.length > 0) {
+      matchesRef.current = liveMatches;
+      setMatches(liveMatches);
+      try {
+        localStorage.setItem(STORAGE_KEYS.MATCHES, JSON.stringify(liveMatches));
+      } catch (e) {
+        console.warn('LocalStorage error caching matches:', e);
       }
-
-      const todayIso = new Date().toISOString().slice(0, 10);
-      const liveMatches: Match[] = res.data.matches
-        .map((data: any) => {
-          const hasValidScore =
-            data.score &&
-            typeof data.score.home === 'number' &&
-            typeof data.score.away === 'number';
-          const normalizedStatus: Match['status'] =
-            data.status === 'UPCOMING' &&
-            hasValidScore &&
-            typeof data.date === 'string' &&
-            data.date < todayIso
-              ? 'FINISHED'
-              : data.status || 'UPCOMING';
-
-          return {
-            id: data.id,
-            competition: data.competition || 'ETHIOPIAN_PREMIER_LEAGUE',
-            competitionName: data.competitionName || 'Ethiopian Premier League',
-            date: data.date || '',
-            kickoffTime: data.kickoffTime || '15:00',
-            venue: data.venue || 'Hawassa University Stadium',
-            homeTeam: data.homeTeam || { id: 'halaba', name: 'Halaba Ketema', isHalaba: true },
-            awayTeam: data.awayTeam || { id: 'away', name: 'Away Team', isHalaba: false },
-            status: normalizedStatus,
-            score: data.score,
-            halftimeScore: data.halftimeScore,
-            round: data.round,
-            attendance: data.attendance,
-            referee: data.referee,
-            scorers: data.scorers,
-            summary: data.summary || '',
-            liveMinute: data.liveMinute,
-            livePeriod: data.livePeriod,
-            liveEvents: data.liveEvents,
-          } as Match;
-        })
-        .filter(isHalabaMatch);
-
-      liveMatches.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
-
-      if (liveMatches.length > 0) {
-        matchesRef.current = liveMatches;
-        setMatches(liveMatches);
-        try {
-          localStorage.setItem(STORAGE_KEYS.MATCHES, JSON.stringify(liveMatches));
-        } catch (e) {
-          console.warn('LocalStorage error caching matches:', e);
-        }
-      }
-      return liveMatches;
-    };
-
-    d1MatchesPromiseRef.current = loadMatchesFromD1();
-    return () => {
-      isMounted = false;
-    };
+    }
+    return liveMatches;
   }, []);
+
+  useEffect(() => {
+    d1MatchesPromiseRef.current = loadMatchesFromD1();
+  }, [loadMatchesFromD1]);
 
   const addMatch = async (matchData: Omit<Match, 'id'>) => {
     if (!isAdminLoggedIn) {
@@ -1060,7 +1112,7 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       if (!res.ok) {
-        if (!res.isHtmlFallback && !res.isOffline) {
+        if (!isServiceLimitLikeResult(res) && isAdminLoggedInRef.current) {
           setStandingsError(res.error || 'Failed to load standings from D1.');
         }
         return;
@@ -1286,9 +1338,9 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Real-time Firestore sync listener status
   useEffect(() => {
-    // Keep local cache in sync and ensure authoritative Firestore data persists
+    // Keep local cache in sync safely without failing on browser storage quota
     if (matches.length > 0) {
-      localStorage.setItem(STORAGE_KEYS.MATCHES, JSON.stringify(matches));
+      safeWriteStorage(STORAGE_KEYS.MATCHES, matches);
     }
   }, [matches]);
 
@@ -1371,83 +1423,78 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
   }, []);
 
-  useEffect(() => {
-    let isMounted = true;
+  const loadNewsFromD1 = useCallback(async () => {
+    const limitCount = isAdminLoggedIn ? 50 : 24;
+    const res = await apiFetchJson<{ success: boolean; articles: any[] }>(
+      `/api/news?limit=${limitCount}`
+    );
 
-    const loadNewsFromD1 = async () => {
-      const limitCount = isAdminLoggedIn ? 50 : 24;
-      const res = await apiFetchJson<{ success: boolean; articles: any[] }>(
-        `/api/news?limit=${limitCount}`
-      );
+    if (!isProviderMountedRef.current || !res.ok || !res.data || !Array.isArray(res.data.articles) || res.data.articles.length === 0) {
+      return;
+    }
 
-      if (!isMounted || !res.ok || !res.data || !Array.isArray(res.data.articles) || res.data.articles.length === 0) {
-        return;
+    const liveArticles: NewsArticle[] = res.data.articles.map((data: any) => {
+      const initialMatch = initialNews.find((n) => n.id === data.id);
+      const resolvedImage = data.imageUrl || initialMatch?.imageUrl || getCategoryFallbackImage(data.category);
+
+      return {
+        id: data.id,
+        title: typeof data.title === 'object' && data.title !== null
+          ? { en: data.title.en || '', am: data.title.am || data.title.en || '', om: data.title.om || data.title.en || '' }
+          : (initialMatch ? initialMatch.title : { en: String(data.title || ''), am: String(data.title || ''), om: String(data.title || '') }),
+        summary: typeof data.summary === 'object' && data.summary !== null
+          ? { en: data.summary.en || '', am: data.summary.am || data.summary.en || '', om: data.summary.om || data.summary.en || '' }
+          : (initialMatch ? initialMatch.summary : { en: String(data.summary || ''), am: String(data.summary || ''), om: String(data.summary || '') }),
+        content: typeof data.content === 'object' && data.content !== null
+          ? { en: data.content.en || '', am: data.content.am || data.content.en || '', om: data.content.om || data.content.en || '' }
+          : (initialMatch ? initialMatch.content : { en: String(data.content || ''), am: String(data.content || ''), om: String(data.content || '') }),
+        category: data.category || initialMatch?.category || 'CLUB_NEWS',
+        date: data.date || initialMatch?.date || new Date().toISOString().slice(0, 10),
+        author: data.author || initialMatch?.author || 'Club Administration',
+        imageUrl: resolvedImage,
+        readTime: data.readTime || initialMatch?.readTime || '3 min read',
+        isFeatured: data.id === 'news-1793126013273' || data.id === 'sxRTmExguBl4NTz4RYjR' || Boolean(data.isFeatured || initialMatch?.isFeatured),
+      } as NewsArticle;
+    });
+
+    // Keep supplementary membership and academy stories present
+    initialNews.forEach((initArt) => {
+      if (!liveArticles.some((a) => a.id === initArt.id)) {
+        liveArticles.push({ ...initArt });
       }
+    });
 
-      const liveArticles: NewsArticle[] = res.data.articles.map((data: any) => {
-        const initialMatch = initialNews.find((n) => n.id === data.id);
-        const resolvedImage = data.imageUrl || initialMatch?.imageUrl || getCategoryFallbackImage(data.category);
+    if (liveArticles.length > 0) {
+      setNews(liveArticles);
+      setIdbItem('halaba_news_full_cache_v2', liveArticles);
 
-        return {
-          id: data.id,
-          title: typeof data.title === 'object' && data.title !== null
-            ? { en: data.title.en || '', am: data.title.am || data.title.en || '', om: data.title.om || data.title.en || '' }
-            : (initialMatch ? initialMatch.title : { en: String(data.title || ''), am: String(data.title || ''), om: String(data.title || '') }),
-          summary: typeof data.summary === 'object' && data.summary !== null
-            ? { en: data.summary.en || '', am: data.summary.am || data.summary.en || '', om: data.summary.om || data.summary.en || '' }
-            : (initialMatch ? initialMatch.summary : { en: String(data.summary || ''), am: String(data.summary || ''), om: String(data.summary || '') }),
-          content: typeof data.content === 'object' && data.content !== null
-            ? { en: data.content.en || '', am: data.content.am || data.content.en || '', om: data.content.om || data.content.en || '' }
-            : (initialMatch ? initialMatch.content : { en: String(data.content || ''), am: String(data.content || ''), om: String(data.content || '') }),
-          category: data.category || initialMatch?.category || 'CLUB_NEWS',
-          date: data.date || initialMatch?.date || new Date().toISOString().slice(0, 10),
-          author: data.author || initialMatch?.author || 'Club Administration',
-          imageUrl: resolvedImage,
-          readTime: data.readTime || initialMatch?.readTime || '3 min read',
-          isFeatured: data.id === 'news-1793126013273' || data.id === 'sxRTmExguBl4NTz4RYjR' || Boolean(data.isFeatured || initialMatch?.isFeatured),
-        } as NewsArticle;
-      });
-
-      // Keep supplementary membership and academy stories present
-      initialNews.forEach((initArt) => {
-        if (!liveArticles.some((a) => a.id === initArt.id)) {
-          liveArticles.push({ ...initArt });
-        }
-      });
-
-      if (liveArticles.length > 0) {
-        setNews(liveArticles);
-        setIdbItem('halaba_news_full_cache_v2', liveArticles);
-
-        Promise.all(
-          liveArticles.map(async (art) => {
-            if (art.imageUrl && art.imageUrl.startsWith('data:')) {
-              try {
-                const thumb = await createThumbnail(art.imageUrl, 360, 0.55);
-                return { ...art, imageUrl: thumb };
-              } catch {
-                return art;
-              }
+      Promise.all(
+        liveArticles.map(async (art) => {
+          if (art.imageUrl && art.imageUrl.startsWith('data:')) {
+            try {
+              const thumb = await createThumbnail(art.imageUrl, 360, 0.55);
+              return { ...art, imageUrl: thumb };
+            } catch {
+              return art;
             }
-            return art;
-          })
-        ).then((thumbnailArticles) => {
-          try {
-            localStorage.setItem(STORAGE_KEYS.NEWS, JSON.stringify(thumbnailArticles));
-          } catch (e) {
-            console.warn('Could not cache news thumbnails in localStorage:', e);
           }
-        }).catch(() => {
-          // ignore
-        });
-      }
-    };
-
-    loadNewsFromD1();
-    return () => {
-      isMounted = false;
-    };
+          return art;
+        })
+      ).then((thumbnailArticles) => {
+        try {
+          localStorage.setItem(STORAGE_KEYS.NEWS, JSON.stringify(thumbnailArticles));
+        } catch (e) {
+          console.warn('Could not cache news thumbnails in localStorage:', e);
+        }
+      }).catch(() => {
+        // ignore
+      });
+    }
   }, [isAdminLoggedIn]);
+
+  useEffect(() => {
+    void loadNewsFromD1();
+  }, [loadNewsFromD1]);
 
   const addNewsArticle = async (art: Omit<NewsArticle, 'id'>) => {
     if (!isAdminLoggedIn) {
@@ -1604,128 +1651,117 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return initialPlayers;
   });
 
-  const [staff, setStaff] = useState<StaffMember[]>(() => {
-    const saved = localStorage.getItem(STORAGE_KEYS.STAFF);
-    return saved ? JSON.parse(saved) : initialStaff;
-  });
+  const [staff, setStaff] = useState<StaffMember[]>(() =>
+    safeReadStorageJson<StaffMember[]>(STORAGE_KEYS.STAFF, initialStaff)
+  );
 
   const hasLoadedPlayersRef = useRef<boolean>(false);
   const hasLoadedStaffRef = useRef<boolean>(false);
   const hasSyncedMissingPlayersRef = useRef<boolean>(false);
+
+  const loadPlayersFromD1 = useCallback(async (force: boolean = false) => {
+    if (!force && !isAdminLoggedIn && hasLoadedPlayersRef.current && players.length >= initialPlayers.length) {
+      return;
+    }
+
+    const res = await apiFetchJson<{ success: boolean; players: any[] }>('/api/players');
+    if (!isProviderMountedRef.current || !res.ok || !res.data || !Array.isArray(res.data.players)) {
+      return;
+    }
+
+    hasLoadedPlayersRef.current = true;
+    const rawPlayers = res.data.players;
+
+    if (rawPlayers.length === 0) {
+      if (isAdminLoggedIn && !hasSyncedMissingPlayersRef.current) {
+        hasSyncedMissingPlayersRef.current = true;
+        adminApiFetchJson('/api/players', {
+          method: 'POST',
+          body: JSON.stringify({ action: 'syncMissing', players: initialPlayers }),
+        }).catch(() => {});
+      }
+      setPlayers(initialPlayers);
+      localStorage.setItem(STORAGE_KEYS.PLAYERS, JSON.stringify(initialPlayers));
+      return;
+    }
+
+    const livePlayers: Player[] = rawPlayers.map((data: any) => ({
+      id: data.id,
+      number: data.number || 10,
+      name: data.name || 'Player',
+      position: data.position || 'Midfielder',
+      nationality: data.nationality || 'Ethiopian',
+      birthYear: data.birthYear || 2000,
+      appearances: data.appearances || 0,
+      goals: data.goals || 0,
+      assists: data.assists || 0,
+      cleanSheets: data.cleanSheets || 0,
+      isCaptain: Boolean(data.isCaptain),
+      photoUrl: data.photoUrl,
+    }) as Player);
+
+    const fullSquad = reconcileSquadWithOfficialList(livePlayers);
+    setPlayers(fullSquad);
+    localStorage.setItem(STORAGE_KEYS.PLAYERS, JSON.stringify(fullSquad));
+
+    if (isAdminLoggedIn && !hasSyncedMissingPlayersRef.current && rawPlayers.length < initialPlayers.length) {
+      hasSyncedMissingPlayersRef.current = true;
+      const missingPlayers = fullSquad.filter(
+        (player) => !rawPlayers.some((d: any) => d.id === player.id || d.number === player.number)
+      );
+      if (missingPlayers.length > 0) {
+        adminApiFetchJson('/api/players', {
+          method: 'POST',
+          body: JSON.stringify({ action: 'syncMissing', players: missingPlayers }),
+        }).catch(() => {});
+      }
+    }
+  }, [isAdminLoggedIn, players.length]);
 
   useEffect(() => {
     // Only fetch players when viewing About/Admin pages or logged in as admin
     if (currentPage !== 'about' && currentPage !== 'admin' && !isAdminLoggedIn) {
       return;
     }
+    void loadPlayersFromD1(false);
+  }, [currentPage, isAdminLoggedIn, loadPlayersFromD1]);
 
-    if (!isAdminLoggedIn && hasLoadedPlayersRef.current && players.length >= initialPlayers.length) {
+  const loadStaffFromD1 = useCallback(async (force: boolean = false) => {
+    if (!force && !isAdminLoggedIn && hasLoadedStaffRef.current && staff.length > 0) {
       return;
     }
 
-    let isMounted = true;
-    const loadPlayersFromD1 = async () => {
-      const res = await apiFetchJson<{ success: boolean; players: any[] }>('/api/players');
-      if (!isMounted || !res.ok || !res.data || !Array.isArray(res.data.players)) {
-        return;
-      }
+    const res = await apiFetchJson<{ success: boolean; staff: any[] }>('/api/staff');
+    if (!isProviderMountedRef.current || !res.ok || !res.data || !Array.isArray(res.data.staff)) {
+      return;
+    }
 
-      hasLoadedPlayersRef.current = true;
-      const rawPlayers = res.data.players;
+    hasLoadedStaffRef.current = true;
+    if (res.data.staff.length === 0) {
+      return;
+    }
 
-      if (rawPlayers.length === 0) {
-        if (isAdminLoggedIn && !hasSyncedMissingPlayersRef.current) {
-          hasSyncedMissingPlayersRef.current = true;
-          adminApiFetchJson('/api/players', {
-            method: 'POST',
-            body: JSON.stringify({ action: 'syncMissing', players: initialPlayers }),
-          }).catch(() => {});
-        }
-        setPlayers(initialPlayers);
-        localStorage.setItem(STORAGE_KEYS.PLAYERS, JSON.stringify(initialPlayers));
-        return;
-      }
+    const liveStaff: StaffMember[] = res.data.staff.map((data: any) => ({
+      id: data.id,
+      name: data.name || 'Staff',
+      role: data.role || 'Coach',
+      department: data.department || 'Coaching',
+      nationality: data.nationality || 'Ethiopian',
+      photoUrl: data.photoUrl,
+    }) as StaffMember);
 
-      const livePlayers: Player[] = rawPlayers.map((data: any) => ({
-        id: data.id,
-        number: data.number || 10,
-        name: data.name || 'Player',
-        position: data.position || 'Midfielder',
-        nationality: data.nationality || 'Ethiopian',
-        birthYear: data.birthYear || 2000,
-        appearances: data.appearances || 0,
-        goals: data.goals || 0,
-        assists: data.assists || 0,
-        cleanSheets: data.cleanSheets || 0,
-        isCaptain: Boolean(data.isCaptain),
-        photoUrl: data.photoUrl,
-      }) as Player);
-
-      const fullSquad = reconcileSquadWithOfficialList(livePlayers);
-      setPlayers(fullSquad);
-      localStorage.setItem(STORAGE_KEYS.PLAYERS, JSON.stringify(fullSquad));
-
-      if (isAdminLoggedIn && !hasSyncedMissingPlayersRef.current && rawPlayers.length < initialPlayers.length) {
-        hasSyncedMissingPlayersRef.current = true;
-        const missingPlayers = fullSquad.filter(
-          (player) => !rawPlayers.some((d: any) => d.id === player.id || d.number === player.number)
-        );
-        if (missingPlayers.length > 0) {
-          adminApiFetchJson('/api/players', {
-            method: 'POST',
-            body: JSON.stringify({ action: 'syncMissing', players: missingPlayers }),
-          }).catch(() => {});
-        }
-      }
-    };
-
-    loadPlayersFromD1();
-    return () => {
-      isMounted = false;
-    };
-  }, [currentPage, isAdminLoggedIn, players.length]);
+    if (liveStaff.length > 0) {
+      setStaff(liveStaff);
+      localStorage.setItem(STORAGE_KEYS.STAFF, JSON.stringify(liveStaff));
+    }
+  }, [isAdminLoggedIn, staff.length]);
 
   useEffect(() => {
     if (currentPage !== 'about' && currentPage !== 'admin' && !isAdminLoggedIn) {
       return;
     }
-
-    if (!isAdminLoggedIn && hasLoadedStaffRef.current && staff.length > 0) {
-      return;
-    }
-
-    let isMounted = true;
-    const loadStaffFromD1 = async () => {
-      const res = await apiFetchJson<{ success: boolean; staff: any[] }>('/api/staff');
-      if (!isMounted || !res.ok || !res.data || !Array.isArray(res.data.staff)) {
-        return;
-      }
-
-      hasLoadedStaffRef.current = true;
-      if (res.data.staff.length === 0) {
-        return;
-      }
-
-      const liveStaff: StaffMember[] = res.data.staff.map((data: any) => ({
-        id: data.id,
-        name: data.name || 'Staff',
-        role: data.role || 'Coach',
-        department: data.department || 'Coaching',
-        nationality: data.nationality || 'Ethiopian',
-        photoUrl: data.photoUrl,
-      }) as StaffMember);
-
-      if (liveStaff.length > 0) {
-        setStaff(liveStaff);
-        localStorage.setItem(STORAGE_KEYS.STAFF, JSON.stringify(liveStaff));
-      }
-    };
-
-    loadStaffFromD1();
-    return () => {
-      isMounted = false;
-    };
-  }, [currentPage, isAdminLoggedIn, staff.length]);
+    void loadStaffFromD1(false);
+  }, [currentPage, isAdminLoggedIn, loadStaffFromD1]);
 
   const addPlayer = async (p: Omit<Player, 'id'>) => {
     if (!isAdminLoggedIn) {
@@ -1862,10 +1898,9 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   // Memberships State & Real-Time Firebase Firestore Integration
-  const [memberships, setMemberships] = useState<MembershipApplication[]>(() => {
-    const saved = localStorage.getItem(STORAGE_KEYS.MEMBERSHIPS);
-    return saved ? JSON.parse(saved) : initialMemberships;
-  });
+  const [memberships, setMemberships] = useState<MembershipApplication[]>(() =>
+    safeReadStorageJson<MembershipApplication[]>(STORAGE_KEYS.MEMBERSHIPS, initialMemberships)
+  );
 
   useEffect(() => {
     // Supporter membership records are admin-only data.
@@ -1879,66 +1914,78 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
     let unsubscribe: (() => void) | undefined;
 
     (async () => {
-      const [
-        { db, handleFirestoreError, OperationType },
-        { collection, onSnapshot, setDoc, doc, serverTimestamp },
-      ] = await Promise.all([import('../firebase'), import('firebase/firestore')]);
-      if (!isActive) return;
+      try {
+        const [
+          { db, handleFirestoreError, OperationType },
+          { collection, onSnapshot, setDoc, doc, serverTimestamp },
+        ] = await Promise.all([import('../firebase'), import('firebase/firestore')]);
+        if (!isActive) return;
 
     if (!isAdminLoggedIn) {
       return;
     }
 
     const membershipsRef = collection(db, 'memberships');
-      unsubscribe = onSnapshot(membershipsRef, async (snapshot) => {
-        if (snapshot.empty) {
-          if (isAdminLoggedIn) {
-            const seeded = localStorage.getItem('hcfc_firestore_memberships_seeded');
-            if (!seeded) {
-              try {
-                for (const m of initialMemberships) {
-                  await setDoc(doc(db, 'memberships', m.id), { ...m, updatedAt: serverTimestamp() });
+        unsubscribe = onSnapshot(membershipsRef, async (snapshot) => {
+          if (snapshot.empty) {
+            if (isAdminLoggedIn) {
+              const seeded = localStorage.getItem('hcfc_firestore_memberships_seeded');
+              if (!seeded) {
+                try {
+                  for (const m of initialMemberships) {
+                    await setDoc(doc(db, 'memberships', m.id), { ...m, updatedAt: serverTimestamp() });
+                  }
+                  safeWriteStorage('hcfc_firestore_memberships_seeded', 'true');
+                } catch (err) {
+                  console.warn('Could not seed memberships:', err);
                 }
-                localStorage.setItem('hcfc_firestore_memberships_seeded', 'true');
-              } catch (err) {
-                console.warn('Could not seed memberships:', err);
               }
             }
+            return;
           }
-          return;
-        }
-        const liveMemberships: MembershipApplication[] = snapshot.docs.map((docSnap) => {
-          const data = docSnap.data();
-          return {
-            id: docSnap.id,
-            referenceNumber: data.referenceNumber || 'HCFC-M1234',
-            fullName: data.fullName || 'Supporter',
-            dateOfBirth: data.dateOfBirth || '2000-01-01',
-            gender: data.gender,
-            phone: data.phone || '',
-            email: data.email,
-            cityOrRegion: data.cityOrRegion || 'Halaba',
-            membershipType: data.membershipType || 'STANDARD',
-            preferredLanguage: data.preferredLanguage || 'en',
-            registeredAt: data.registeredAt || new Date().toISOString(),
-            status: data.status || 'APPROVED',
-            amountPaid: data.amountPaid,
-            tx_ref: data.tx_ref,
-            paymentStatus: data.paymentStatus,
-            paymentDate: data.paymentDate,
-            notes: data.notes,
-          } as MembershipApplication;
+          const liveMemberships: MembershipApplication[] = snapshot.docs.map((docSnap) => {
+            const data = docSnap.data();
+            return {
+              id: docSnap.id,
+              referenceNumber: data.referenceNumber || 'HCFC-M1234',
+              fullName: data.fullName || 'Supporter',
+              dateOfBirth: data.dateOfBirth || '2000-01-01',
+              gender: data.gender,
+              phone: data.phone || '',
+              email: data.email,
+              cityOrRegion: data.cityOrRegion || 'Halaba',
+              membershipType: data.membershipType || 'STANDARD',
+              preferredLanguage: data.preferredLanguage || 'en',
+              registeredAt: data.registeredAt || new Date().toISOString(),
+              status: data.status || 'APPROVED',
+              amountPaid: data.amountPaid,
+              tx_ref: data.tx_ref,
+              paymentStatus: data.paymentStatus,
+              paymentDate: data.paymentDate,
+              notes: data.notes,
+            } as MembershipApplication;
+          });
+          if (liveMemberships.length > 0) {
+            setMemberships(liveMemberships);
+            try {
+              localStorage.setItem(STORAGE_KEYS.MEMBERSHIPS, JSON.stringify(liveMemberships));
+              localStorage.setItem('hcfc_firestore_memberships_seeded', 'true');
+            } catch {
+              // Ignore quota errors
+            }
+          }
+        }, (error) => {
+          if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+          if (isFirestoreLimitError(error)) {
+            console.warn('Firestore memberships quota/limit reached; keeping cached records.');
+            return;
+          }
+          console.debug('Firebase real-time memberships notice (offline):', error);
+          handleFirestoreError(error, OperationType.LIST, 'memberships');
         });
-        if (liveMemberships.length > 0) {
-          setMemberships(liveMemberships);
-          localStorage.setItem(STORAGE_KEYS.MEMBERSHIPS, JSON.stringify(liveMemberships));
-          localStorage.setItem('hcfc_firestore_memberships_seeded', 'true');
-        }
-      }, (error) => {
-        if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-        console.debug('Firebase real-time memberships notice (offline):', error);
-        handleFirestoreError(error, OperationType.LIST, 'memberships');
-      });
+      } catch (err) {
+        console.warn('Firestore memberships listener fallback:', err);
+      }
     })();
 
     return () => {
@@ -2136,95 +2183,91 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const productsBackendRef = useRef<'unknown' | 'd1' | 'firestore'>('unknown');
   const [useFirestoreProductsFallback, setUseFirestoreProductsFallback] = useState<boolean>(false);
 
+  const loadProductsFromD1 = useCallback(async (force: boolean = false) => {
+    if (!force && !isAdminLoggedIn && hasLoadedProductsRef.current && shopItems.length > 0) {
+      return;
+    }
+
+    setIsProductsLoading(true);
+    const res = await apiFetchJson<{
+      success: boolean;
+      configured?: boolean;
+      products?: any[];
+    }>('/api/products');
+
+    if (!isProviderMountedRef.current) return;
+
+    if (res.ok && res.data?.configured === true) {
+      productsBackendRef.current = 'd1';
+      setUseFirestoreProductsFallback(false);
+      hasLoadedProductsRef.current = true;
+      setIsProductsLoading(false);
+      setProductsSyncError(null);
+
+      const rawProducts = Array.isArray(res.data.products) ? res.data.products : [];
+      if (rawProducts.length === 0) {
+        setShopItems(initialShopItems);
+        localStorage.setItem(STORAGE_KEYS.SHOP_ITEMS, JSON.stringify(initialShopItems));
+        return;
+      }
+
+      const liveProducts: ShopItem[] = rawProducts.map((data: any) => {
+        const initialMatch = initialShopItems.find((i) => i.id === data.id);
+        const resolvedImage = initialMatch?.imageUrl || data.imageUrl || ClubImages.jerseyHomeReal;
+
+        return {
+          id: data.id,
+          name: typeof data.name === 'object' && data.name !== null
+            ? { en: data.name.en || '', am: data.name.am || data.name.en || '', om: data.name.om || data.name.en || '' }
+            : (initialMatch ? initialMatch.name : { en: String(data.name || ''), am: String(data.name || ''), om: String(data.name || '') }),
+          description: typeof data.description === 'object' && data.description !== null
+            ? { en: data.description.en || '', am: data.description.am || data.description.en || '', om: data.description.om || data.description.en || '' }
+            : (initialMatch ? initialMatch.description : { en: String(data.description || ''), am: String(data.description || ''), om: String(data.description || '') }),
+          price: typeof data.price === 'number' ? data.price : (initialMatch ? initialMatch.price : (parseFloat(data.price) || 0)),
+          imageUrl: resolvedImage,
+          availableSizes: Array.isArray(data.availableSizes) && data.availableSizes.length > 0 ? data.availableSizes : (initialMatch ? initialMatch.availableSizes : ['S', 'M', 'L', 'XL']),
+          category: (data.category as 'JERSEY' | 'KIT' | 'ACCESSORY') || (initialMatch ? initialMatch.category : 'JERSEY'),
+          inStock: data.inStock !== undefined ? Boolean(data.inStock) : true,
+          featured: Boolean(data.featured) || (initialMatch ? initialMatch.featured : false),
+        };
+      });
+
+      initialShopItems.forEach((initItem) => {
+        if (!liveProducts.some((p) => p.id === initItem.id)) {
+          liveProducts.push({ ...initItem });
+        }
+      });
+
+      liveProducts.sort((a, b) => (b.featured ? 1 : 0) - (a.featured ? 1 : 0));
+      setShopItems(liveProducts);
+      try {
+        const cacheSafeProds = liveProducts.map((p) => ({
+          ...p,
+          imageUrl: p.imageUrl?.startsWith('data:') ? '' : p.imageUrl,
+        }));
+        localStorage.setItem(STORAGE_KEYS.SHOP_ITEMS, JSON.stringify(cacheSafeProds));
+      } catch (e) {
+        console.warn('Could not cache shop items in localStorage:', e);
+      }
+      return;
+    }
+
+    if ((res.ok && res.data?.configured === false) || res.isHtmlFallback) {
+      productsBackendRef.current = 'firestore';
+      setUseFirestoreProductsFallback(true);
+      return;
+    }
+
+    setIsProductsLoading(false);
+    setProductsSyncError(null);
+  }, [isAdminLoggedIn, shopItems.length]);
+
   useEffect(() => {
     if (currentPage !== 'shop' && currentPage !== 'admin' && !isAdminLoggedIn) {
       return;
     }
-
-    if (!isAdminLoggedIn && hasLoadedProductsRef.current && shopItems.length > 0) {
-      return;
-    }
-
-    let isMounted = true;
-    const loadProductsFromD1 = async () => {
-      setIsProductsLoading(true);
-      const res = await apiFetchJson<{
-        success: boolean;
-        configured?: boolean;
-        products?: any[];
-      }>('/api/products');
-
-      if (!isMounted) return;
-
-      if (res.ok && res.data?.configured === true) {
-        productsBackendRef.current = 'd1';
-        setUseFirestoreProductsFallback(false);
-        hasLoadedProductsRef.current = true;
-        setIsProductsLoading(false);
-        setProductsSyncError(null);
-
-        const rawProducts = Array.isArray(res.data.products) ? res.data.products : [];
-        if (rawProducts.length === 0) {
-          setShopItems(initialShopItems);
-          localStorage.setItem(STORAGE_KEYS.SHOP_ITEMS, JSON.stringify(initialShopItems));
-          return;
-        }
-
-        const liveProducts: ShopItem[] = rawProducts.map((data: any) => {
-          const initialMatch = initialShopItems.find((i) => i.id === data.id);
-          const resolvedImage = initialMatch?.imageUrl || data.imageUrl || ClubImages.jerseyHomeReal;
-
-          return {
-            id: data.id,
-            name: typeof data.name === 'object' && data.name !== null
-              ? { en: data.name.en || '', am: data.name.am || data.name.en || '', om: data.name.om || data.name.en || '' }
-              : (initialMatch ? initialMatch.name : { en: String(data.name || ''), am: String(data.name || ''), om: String(data.name || '') }),
-            description: typeof data.description === 'object' && data.description !== null
-              ? { en: data.description.en || '', am: data.description.am || data.description.en || '', om: data.description.om || data.description.en || '' }
-              : (initialMatch ? initialMatch.description : { en: String(data.description || ''), am: String(data.description || ''), om: String(data.description || '') }),
-            price: typeof data.price === 'number' ? data.price : (initialMatch ? initialMatch.price : (parseFloat(data.price) || 0)),
-            imageUrl: resolvedImage,
-            availableSizes: Array.isArray(data.availableSizes) && data.availableSizes.length > 0 ? data.availableSizes : (initialMatch ? initialMatch.availableSizes : ['S', 'M', 'L', 'XL']),
-            category: (data.category as 'JERSEY' | 'KIT' | 'ACCESSORY') || (initialMatch ? initialMatch.category : 'JERSEY'),
-            inStock: data.inStock !== undefined ? Boolean(data.inStock) : true,
-            featured: Boolean(data.featured) || (initialMatch ? initialMatch.featured : false),
-          };
-        });
-
-        initialShopItems.forEach((initItem) => {
-          if (!liveProducts.some((p) => p.id === initItem.id)) {
-            liveProducts.push({ ...initItem });
-          }
-        });
-
-        liveProducts.sort((a, b) => (b.featured ? 1 : 0) - (a.featured ? 1 : 0));
-        setShopItems(liveProducts);
-        try {
-          const cacheSafeProds = liveProducts.map((p) => ({
-            ...p,
-            imageUrl: p.imageUrl?.startsWith('data:') ? '' : p.imageUrl,
-          }));
-          localStorage.setItem(STORAGE_KEYS.SHOP_ITEMS, JSON.stringify(cacheSafeProds));
-        } catch (e) {
-          console.warn('Could not cache shop items in localStorage:', e);
-        }
-        return;
-      }
-
-      if ((res.ok && res.data?.configured === false) || res.isHtmlFallback) {
-        productsBackendRef.current = 'firestore';
-        setUseFirestoreProductsFallback(true);
-        return;
-      }
-
-      setIsProductsLoading(false);
-    };
-
-    loadProductsFromD1();
-    return () => {
-      isMounted = false;
-    };
-  }, [currentPage, isAdminLoggedIn, shopItems.length]);
+    void loadProductsFromD1(false);
+  }, [currentPage, isAdminLoggedIn, loadProductsFromD1]);
 
   useEffect(() => {
     if (!useFirestoreProductsFallback) {
@@ -2238,101 +2281,111 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
     let unsubscribe: (() => void) | undefined;
 
     (async () => {
-      const [
-        { db, handleFirestoreError, OperationType },
-        { collection, onSnapshot, setDoc, doc },
-      ] = await Promise.all([import('../firebase'), import('firebase/firestore')]);
-      if (!isActive) return;
+      try {
+        const [
+          { db, handleFirestoreError, OperationType },
+          { collection, onSnapshot, setDoc, doc },
+        ] = await Promise.all([import('../firebase'), import('firebase/firestore')]);
+        if (!isActive) return;
 
-      const productsRef = collection(db, 'products');
+        const productsRef = collection(db, 'products');
 
-      unsubscribe = onSnapshot(productsRef, async (snapshot) => {
-        hasLoadedProductsRef.current = true;
-        setIsProductsLoading(false);
-        setProductsSyncError(null);
+        unsubscribe = onSnapshot(productsRef, async (snapshot) => {
+          hasLoadedProductsRef.current = true;
+          setIsProductsLoading(false);
+          setProductsSyncError(null);
 
-        if (snapshot.empty) {
-          if (isAdminLoggedIn) {
-            const hasSeeded = localStorage.getItem('hcfc_firestore_products_seeded');
-            if (!hasSeeded) {
-              try {
-                for (const item of initialShopItems) {
-                  await setDoc(doc(db, 'products', item.id), {
-                    name: item.name,
-                    description: item.description,
-                    price: item.price,
-                    imageUrl: item.imageUrl,
-                    availableSizes: item.availableSizes,
-                    category: item.category || 'JERSEY',
-                    inStock: item.inStock !== undefined ? item.inStock : true,
-                    featured: item.featured !== undefined ? item.featured : false,
-                    createdAt: new Date().toISOString(),
-                    updatedAt: new Date().toISOString(),
-                  });
+          if (snapshot.empty) {
+            if (isAdminLoggedIn) {
+              const hasSeeded = localStorage.getItem('hcfc_firestore_products_seeded');
+              if (!hasSeeded) {
+                try {
+                  for (const item of initialShopItems) {
+                    await setDoc(doc(db, 'products', item.id), {
+                      name: item.name,
+                      description: item.description,
+                      price: item.price,
+                      imageUrl: item.imageUrl,
+                      availableSizes: item.availableSizes,
+                      category: item.category || 'JERSEY',
+                      inStock: item.inStock !== undefined ? item.inStock : true,
+                      featured: item.featured !== undefined ? item.featured : false,
+                      createdAt: new Date().toISOString(),
+                      updatedAt: new Date().toISOString(),
+                    });
+                  }
+                  safeWriteStorage('hcfc_firestore_products_seeded', 'true');
+                } catch (seedErr) {
+                  console.warn('Could not auto-seed default products to Firestore:', seedErr);
                 }
-                localStorage.setItem('hcfc_firestore_products_seeded', 'true');
-              } catch (seedErr) {
-                console.warn('Could not auto-seed default products to Firestore:', seedErr);
+              } else {
+                setShopItems(initialShopItems);
+                safeWriteStorage(STORAGE_KEYS.SHOP_ITEMS, initialShopItems);
               }
             } else {
               setShopItems(initialShopItems);
-              localStorage.setItem(STORAGE_KEYS.SHOP_ITEMS, JSON.stringify(initialShopItems));
+              safeWriteStorage(STORAGE_KEYS.SHOP_ITEMS, initialShopItems);
             }
-          } else {
-            setShopItems(initialShopItems);
-            localStorage.setItem(STORAGE_KEYS.SHOP_ITEMS, JSON.stringify(initialShopItems));
+            return;
           }
-          return;
-        }
 
-        const liveProducts: ShopItem[] = snapshot.docs.map((docSnap) => {
-          const data = docSnap.data();
-          const initialMatch = initialShopItems.find((i) => i.id === docSnap.id);
-          const resolvedImage = initialMatch?.imageUrl || data.imageUrl || ClubImages.jerseyHomeReal;
+          const liveProducts: ShopItem[] = snapshot.docs.map((docSnap) => {
+            const data = docSnap.data();
+            const initialMatch = initialShopItems.find((i) => i.id === docSnap.id);
+            const resolvedImage = initialMatch?.imageUrl || data.imageUrl || ClubImages.jerseyHomeReal;
 
-          return {
-            id: docSnap.id,
-            name: typeof data.name === 'object' && data.name !== null
-              ? { en: data.name.en || '', am: data.name.am || data.name.en || '', om: data.name.om || data.name.en || '' }
-              : (initialMatch ? initialMatch.name : { en: String(data.name || ''), am: String(data.name || ''), om: String(data.name || '') }),
-            description: typeof data.description === 'object' && data.description !== null
-              ? { en: data.description.en || '', am: data.description.am || data.description.en || '', om: data.description.om || data.description.en || '' }
-              : (initialMatch ? initialMatch.description : { en: String(data.description || ''), am: String(data.description || ''), om: String(data.description || '') }),
-            price: typeof data.price === 'number' ? data.price : (initialMatch ? initialMatch.price : (parseFloat(data.price) || 0)),
-            imageUrl: resolvedImage,
-            availableSizes: Array.isArray(data.availableSizes) && data.availableSizes.length > 0 ? data.availableSizes : (initialMatch ? initialMatch.availableSizes : ['S', 'M', 'L', 'XL']),
-            category: (data.category as 'JERSEY' | 'KIT' | 'ACCESSORY') || (initialMatch ? initialMatch.category : 'JERSEY'),
-            inStock: data.inStock !== undefined ? Boolean(data.inStock) : true,
-            featured: Boolean(data.featured) || (initialMatch ? initialMatch.featured : false),
-          };
-        });
+            return {
+              id: docSnap.id,
+              name: typeof data.name === 'object' && data.name !== null
+                ? { en: data.name.en || '', am: data.name.am || data.name.en || '', om: data.name.om || data.name.en || '' }
+                : (initialMatch ? initialMatch.name : { en: String(data.name || ''), am: String(data.name || ''), om: String(data.name || '') }),
+              description: typeof data.description === 'object' && data.description !== null
+                ? { en: data.description.en || '', am: data.description.am || data.description.en || '', om: data.description.om || data.description.en || '' }
+                : (initialMatch ? initialMatch.description : { en: String(data.description || ''), am: String(data.description || ''), om: String(data.description || '') }),
+              price: typeof data.price === 'number' ? data.price : (initialMatch ? initialMatch.price : (parseFloat(data.price) || 0)),
+              imageUrl: resolvedImage,
+              availableSizes: Array.isArray(data.availableSizes) && data.availableSizes.length > 0 ? data.availableSizes : (initialMatch ? initialMatch.availableSizes : ['S', 'M', 'L', 'XL']),
+              category: (data.category as 'JERSEY' | 'KIT' | 'ACCESSORY') || (initialMatch ? initialMatch.category : 'JERSEY'),
+              inStock: data.inStock !== undefined ? Boolean(data.inStock) : true,
+              featured: Boolean(data.featured) || (initialMatch ? initialMatch.featured : false),
+            };
+          });
 
-        initialShopItems.forEach((initItem) => {
-          if (!liveProducts.some((p) => p.id === initItem.id)) {
-            liveProducts.push({ ...initItem });
+          initialShopItems.forEach((initItem) => {
+            if (!liveProducts.some((p) => p.id === initItem.id)) {
+              liveProducts.push({ ...initItem });
+            }
+          });
+
+          liveProducts.sort((a, b) => (b.featured ? 1 : 0) - (a.featured ? 1 : 0));
+
+          setShopItems(liveProducts);
+          try {
+            const cacheSafeProds = liveProducts.map((p) => ({
+              ...p,
+              imageUrl: p.imageUrl?.startsWith('data:') ? '' : p.imageUrl,
+            }));
+            localStorage.setItem(STORAGE_KEYS.SHOP_ITEMS, JSON.stringify(cacheSafeProds));
+          } catch (e) {
+            console.warn('Could not cache shop items in localStorage:', e);
           }
+          safeWriteStorage('hcfc_firestore_products_seeded', 'true');
+        }, (error) => {
+          setIsProductsLoading(false);
+          setProductsSyncError(null);
+          if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+          if (isFirestoreLimitError(error) || !isAdminLoggedInRef.current) {
+            console.warn('Firestore products sync limited; serving cached catalog.');
+            return;
+          }
+          console.debug('Firebase real-time products sync notice:', error);
+          handleFirestoreError(error, OperationType.LIST, 'products');
         });
-
-        liveProducts.sort((a, b) => (b.featured ? 1 : 0) - (a.featured ? 1 : 0));
-
-        setShopItems(liveProducts);
-        try {
-          const cacheSafeProds = liveProducts.map((p) => ({
-            ...p,
-            imageUrl: p.imageUrl?.startsWith('data:') ? '' : p.imageUrl,
-          }));
-          localStorage.setItem(STORAGE_KEYS.SHOP_ITEMS, JSON.stringify(cacheSafeProds));
-        } catch (e) {
-          console.warn('Could not cache shop items in localStorage:', e);
-        }
-        localStorage.setItem('hcfc_firestore_products_seeded', 'true');
-      }, (error) => {
-        if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-        console.debug('Firebase real-time products sync notice (offline):', error);
+      } catch (err) {
         setIsProductsLoading(false);
-        setProductsSyncError(error.message);
-        handleFirestoreError(error, OperationType.LIST, 'products');
-      });
+        setProductsSyncError(null);
+        console.warn('Firestore products fallback notice:', err);
+      }
     })();
 
     return () => {
@@ -2565,15 +2618,14 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   // Shop Orders State
-  const [shopOrders, setShopOrders] = useState<ShopOrder[]>(() => {
-    const saved = localStorage.getItem(STORAGE_KEYS.SHOP_ORDERS);
-    return saved ? JSON.parse(saved) : [];
-  });
+  const [shopOrders, setShopOrders] = useState<ShopOrder[]>(() =>
+    safeReadStorageJson<ShopOrder[]>(STORAGE_KEYS.SHOP_ORDERS, [])
+  );
 
   const recordShopOrder = (order: ShopOrder) => {
     const updated = [order, ...shopOrders.filter((o) => o.orderNumber !== order.orderNumber && o.tx_ref !== order.tx_ref)];
     setShopOrders(updated);
-    localStorage.setItem(STORAGE_KEYS.SHOP_ORDERS, JSON.stringify(updated));
+    safeWriteStorage(STORAGE_KEYS.SHOP_ORDERS, updated);
   };
 
   const updateShopOrderStatus = (id: string, status: 'PENDING' | 'PAID' | 'DELIVERED') => {
@@ -2583,7 +2635,7 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
     const updated = shopOrders.map((o) => (o.id === id || o.orderNumber === id ? { ...o, status } : o));
     setShopOrders(updated);
-    localStorage.setItem(STORAGE_KEYS.SHOP_ORDERS, JSON.stringify(updated));
+    safeWriteStorage(STORAGE_KEYS.SHOP_ORDERS, updated);
   };
 
   // Checkout Modal State
@@ -2601,15 +2653,14 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   // Supporter Donations State
-  const [donations, setDonations] = useState<DonationRecord[]>(() => {
-    const saved = localStorage.getItem(STORAGE_KEYS.DONATIONS);
-    return saved ? JSON.parse(saved) : [];
-  });
+  const [donations, setDonations] = useState<DonationRecord[]>(() =>
+    safeReadStorageJson<DonationRecord[]>(STORAGE_KEYS.DONATIONS, [])
+  );
 
   const recordDonation = (donation: DonationRecord) => {
     const updated = [donation, ...donations.filter((d) => d.donationNumber !== donation.donationNumber && d.tx_ref !== donation.tx_ref)];
     setDonations(updated);
-    localStorage.setItem(STORAGE_KEYS.DONATIONS, JSON.stringify(updated));
+    safeWriteStorage(STORAGE_KEYS.DONATIONS, updated);
   };
 
   const [isDonationModalOpen, setIsDonationModalOpen] = useState(false);
@@ -2661,10 +2712,10 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setStandingsError(null);
     }
 
-    let syncSource = 'TheSportsDB Official EPL Feed';
+    let syncSource = 'Official EPL Live Feed';
 
     try {
-      // Ensure authoritative D1 matches finish initial load before merging SportsDB fixtures
+      // Ensure authoritative D1 matches finish initial load before merging live fixtures
       if (d1MatchesPromiseRef.current) {
         try {
           await d1MatchesPromiseRef.current;
@@ -2731,8 +2782,8 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
             if (isManual) {
               throw new Error(errMsg);
             }
-          } else if (!refreshRes.isHtmlFallback && !refreshRes.isOffline) {
-            // 502 upstream SportsDB failure or server/CORS error -> preserve existing D1 standings!
+          } else if (!isServiceLimitLikeResult(refreshRes)) {
+            // Preserve existing D1 standings on non-limit errors
             const errMsg =
               refreshRes.error ||
               'Upstream standings feed unavailable; existing D1 standings preserved.';
@@ -2742,19 +2793,19 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
             }
           } else if (refreshRes.isHtmlFallback && standingsModeRef.current !== 'manual') {
             // Local Vite dev mode fallback when Pages Functions are absent
-            const devSports = await apiFetchJson<{
+            const devLiveRes = await apiFetchJson<{
               success: boolean;
               liveFetched?: boolean;
               standings?: any[];
-            }>(`/api/standings/sportsdb?strict=1&season=${encodeURIComponent(season)}`);
+            }>(`/api/standings/live?season=${encodeURIComponent(season)}${isManual ? '&strict=1' : ''}`);
             if (
-              devSports.ok &&
-              devSports.data?.liveFetched !== false &&
-              Array.isArray(devSports.data?.standings) &&
-              devSports.data.standings.length > 0
+              devLiveRes.ok &&
+              devLiveRes.data?.liveFetched !== false &&
+              Array.isArray(devLiveRes.data?.standings) &&
+              devLiveRes.data.standings.length > 0
             ) {
               const normalized = normalizeStandingsScopeRows(
-                devSports.data.standings,
+                devLiveRes.data.standings,
                 competition,
                 season
               );
@@ -2798,36 +2849,29 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
           if (d1Mode === 'manual') {
             if (isManual) {
-              const msg = 'Standings are locked in Manual Mode by club administrators.';
-              setStandingsError(msg);
-              throw new Error(msg);
+              setStandingsError(null);
             }
           } else if (competition === DEFAULT_STANDINGS_COMPETITION) {
-            const sportsRes = await apiFetchJson<{
+            const liveRes = await apiFetchJson<{
               success: boolean;
               liveFetched?: boolean;
               standings?: any[];
-            }>(`/api/standings/sportsdb?strict=1&season=${encodeURIComponent(season)}`);
+            }>(`/api/standings/live?season=${encodeURIComponent(season)}${isManual ? '&strict=1' : ''}`);
 
             if (
-              sportsRes.ok &&
-              sportsRes.data?.liveFetched !== false &&
-              Array.isArray(sportsRes.data?.standings) &&
-              sportsRes.data.standings.length > 0
+              liveRes.ok &&
+              liveRes.data?.liveFetched !== false &&
+              Array.isArray(liveRes.data?.standings) &&
+              liveRes.data.standings.length > 0
             ) {
               const normalized = normalizeStandingsScopeRows(
-                sportsRes.data.standings,
+                liveRes.data.standings,
                 competition,
                 season
               );
               setStandings(normalized);
               persistStandingsCache(competition, season, normalized);
               setStandingsError(null);
-            } else if (isManual && !sportsRes.isOffline && !sportsRes.isHtmlFallback) {
-              const errMsg =
-                sportsRes.error || 'Could not reach live SportsDB feed; showing saved D1 standings.';
-              setStandingsError(errMsg);
-              throw new Error(errMsg);
             }
           }
         }
@@ -2836,7 +2880,7 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // 2. Synchronize official Halaba City FC fixtures without overwriting custom D1 matches
       try {
         const fixturesRes = await apiFetchJson<{ success: boolean; fixtures?: Match[] }>(
-          '/api/fixtures/sportsdb'
+          '/api/fixtures/live'
         );
         if (
           fixturesRes.ok &&
@@ -2869,7 +2913,7 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
           }
         }
       } catch (fErr) {
-        console.warn('TheSportsDB fixtures sync notice:', fErr);
+        console.warn('League fixtures sync notice:', fErr);
       }
 
       setLastSyncTime(new Date());
@@ -2879,7 +2923,7 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const syncNotif: LiveNotification = {
           id: `sync-${Date.now()}`,
           type: 'sync',
-          title: 'TheSportsDB Official Feed Synced',
+          title: 'Official League Feed Synced',
           message: `Official Ethiopian Premier League table, Halaba City fixtures & results synchronized from ${syncSource}.`,
           timestamp: new Date().toLocaleTimeString([], {
             hour: '2-digit',
@@ -2999,34 +3043,17 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
     await syncNow(true);
   };
 
-  // Automatically update standing table and results/fixtures from SportsDB ONLY when the app opens,
-  // then uses that cache until the app is closed and reopened (or while a match is LIVE).
-  useEffect(() => {
-    const sessionKey = 'halaba_sportsdb_app_session_synced_v25';
-    const alreadySyncedThisSession = typeof window !== 'undefined' && sessionStorage.getItem(sessionKey) === 'true';
+  const syncNowRef = useRef(syncNow);
+  syncNowRef.current = syncNow;
+  const lastAutoSyncMsRef = useRef<number>(0);
 
-    if (alreadySyncedThisSession) return;
-
-    const timer = window.setTimeout(() => {
-      syncNow(false).then(() => {
-        try {
-          sessionStorage.setItem(sessionKey, 'true');
-        } catch {
-          // ignore
-        }
-      });
-    }, 1500);
-
-    return () => window.clearTimeout(timer);
-  }, []);
-
-  // Poll live SportsDB updates every 45s while any match is LIVE (or Auto-Sync is enabled)
+  // Poll live league updates every 45s while any match is LIVE (or Auto-Sync is enabled)
   const hasLiveMatch = matches.some((m) => m.status === 'LIVE');
   useEffect(() => {
     if (!hasLiveMatch && !isAutoSyncEnabled) return;
     const pollMs = hasLiveMatch ? 45000 : Math.max(15000, autoSyncInterval * 1000);
     const timer = window.setInterval(() => {
-      syncNow(false).catch(() => {
+      syncNowRef.current(false).catch(() => {
         // Silent background refresh fallback
       });
     }, pollMs);
@@ -3052,68 +3079,192 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [isSponsorsLoading, setIsSponsorsLoading] = useState<boolean>(true);
   const [sponsorsSyncError, setSponsorsSyncError] = useState<string | null>(null);
 
-  useEffect(() => {
-    let isMounted = true;
-    const loadSponsorsFromD1 = async () => {
-      const res = await apiFetchJson<{ success: boolean; sponsors: any[] }>('/api/sponsors');
-      if (!isMounted) return;
+  const loadSponsorsFromD1 = useCallback(async () => {
+    const res = await apiFetchJson<{ success: boolean; sponsors: any[] }>('/api/sponsors');
+    if (!isProviderMountedRef.current) return;
 
-      setIsSponsorsLoading(false);
+    setIsSponsorsLoading(false);
 
-      if (!res.ok) {
-        if (!res.isHtmlFallback && !res.isOffline) {
-          setSponsorsSyncError(res.error || 'Failed to load sponsors.');
+    if (!res.ok) {
+      if (!isServiceLimitLikeResult(res) && isAdminLoggedInRef.current) {
+        setSponsorsSyncError(res.error || 'Failed to load sponsors.');
+      } else {
+        setSponsorsSyncError(null);
+      }
+      return;
+    }
+
+    setSponsorsSyncError(null);
+    const rawList = Array.isArray(res.data?.sponsors) ? res.data!.sponsors : [];
+
+    if (rawList.length === 0) {
+      if (isAdminLoggedIn) {
+        try {
+          await adminApiFetchJson('/api/sponsors', {
+            method: 'POST',
+            body: JSON.stringify({ action: 'reset', sponsors: initialSponsors }),
+          });
+        } catch {
+          // ignore auto-seed notice
         }
-        return;
       }
+      return;
+    }
 
-      setSponsorsSyncError(null);
-      const rawList = Array.isArray(res.data?.sponsors) ? res.data!.sponsors : [];
+    const liveSponsors: Sponsor[] = rawList.map((data: any) => ({
+      id: data.id,
+      name: data.name || 'Sponsor',
+      nameAm: data.nameAm || undefined,
+      nameOm: data.nameOm || undefined,
+      tier: data.tier || 'Official Partner',
+      tierAm: data.tierAm || undefined,
+      imageUrl: data.imageUrl || '',
+      websiteUrl: data.websiteUrl || undefined,
+      description: data.description || undefined,
+      descriptionAm: data.descriptionAm || undefined,
+      active: data.active !== undefined ? Boolean(data.active) : true,
+      order: typeof data.order === 'number' ? data.order : 10,
+    }));
 
-      if (rawList.length === 0) {
-        if (isAdminLoggedIn) {
-          try {
-            await adminApiFetchJson('/api/sponsors', {
-              method: 'POST',
-              body: JSON.stringify({ action: 'reset', sponsors: initialSponsors }),
-            });
-          } catch {
-            // ignore auto-seed notice
-          }
-        }
-        return;
-      }
+    liveSponsors.sort((a, b) => (a.order || 0) - (b.order || 0));
 
-      const liveSponsors: Sponsor[] = rawList.map((data: any) => ({
-        id: data.id,
-        name: data.name || 'Sponsor',
-        nameAm: data.nameAm || undefined,
-        nameOm: data.nameOm || undefined,
-        tier: data.tier || 'Official Partner',
-        tierAm: data.tierAm || undefined,
-        imageUrl: data.imageUrl || '',
-        websiteUrl: data.websiteUrl || undefined,
-        description: data.description || undefined,
-        descriptionAm: data.descriptionAm || undefined,
-        active: data.active !== undefined ? Boolean(data.active) : true,
-        order: typeof data.order === 'number' ? data.order : 10,
-      }));
-
-      liveSponsors.sort((a, b) => (a.order || 0) - (b.order || 0));
-
-      setSponsors(liveSponsors);
-      try {
-        localStorage.setItem(STORAGE_KEYS.SPONSORS, JSON.stringify(liveSponsors));
-      } catch (e) {
-        console.warn('Could not cache sponsors in localStorage:', e);
-      }
-    };
-
-    loadSponsorsFromD1();
-    return () => {
-      isMounted = false;
-    };
+    setSponsors(liveSponsors);
+    try {
+      localStorage.setItem(STORAGE_KEYS.SPONSORS, JSON.stringify(liveSponsors));
+    } catch (e) {
+      console.warn('Could not cache sponsors in localStorage:', e);
+    }
   }, [isAdminLoggedIn]);
+
+  useEffect(() => {
+    void loadSponsorsFromD1();
+  }, [loadSponsorsFromD1]);
+
+  const loaderRefs = useRef({
+    loadClubSettings,
+    loadMatchesFromD1,
+    loadNewsFromD1,
+    loadSponsorsFromD1,
+    loadPlayersFromD1,
+    loadStaffFromD1,
+    loadProductsFromD1,
+  });
+  loaderRefs.current = {
+    loadClubSettings,
+    loadMatchesFromD1,
+    loadNewsFromD1,
+    loadSponsorsFromD1,
+    loadPlayersFromD1,
+    loadStaffFromD1,
+    loadProductsFromD1,
+  };
+
+  // Automatically refresh standings, fixtures, and club data on every open/reload
+  // AND whenever the PWA / website / mobile app returns to foreground or regains connectivity.
+  useEffect(() => {
+    const triggerAutomaticRefresh = (reason: 'mount' | 'resume' | 'online') => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        return;
+      }
+      const now = Date.now();
+      const cooldownMs = reason === 'mount' ? 0 : reason === 'online' ? 3000 : 15000;
+      if (cooldownMs > 0 && now - lastAutoSyncMsRef.current < cooldownMs) {
+        return;
+      }
+      lastAutoSyncMsRef.current = now;
+
+      if (reason !== 'mount') {
+        d1MatchesPromiseRef.current = loaderRefs.current.loadMatchesFromD1();
+        void loaderRefs.current.loadClubSettings();
+        void loaderRefs.current.loadNewsFromD1();
+        void loaderRefs.current.loadSponsorsFromD1();
+
+        if (
+          hasLoadedPlayersRef.current ||
+          currentPageRef.current === 'about' ||
+          currentPageRef.current === 'admin' ||
+          isAdminLoggedInRef.current
+        ) {
+          void loaderRefs.current.loadPlayersFromD1(true);
+        }
+        if (
+          hasLoadedStaffRef.current ||
+          currentPageRef.current === 'about' ||
+          currentPageRef.current === 'admin' ||
+          isAdminLoggedInRef.current
+        ) {
+          void loaderRefs.current.loadStaffFromD1(true);
+        }
+        if (
+          hasLoadedProductsRef.current ||
+          currentPageRef.current === 'shop' ||
+          currentPageRef.current === 'admin' ||
+          isAdminLoggedInRef.current
+        ) {
+          void loaderRefs.current.loadProductsFromD1(true);
+        }
+      }
+
+      void syncNowRef.current(false);
+    };
+
+    // Always sync immediately on mount / page open / app launch
+    triggerAutomaticRefresh('mount');
+
+    const handleVisibilityChange = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        triggerAutomaticRefresh('resume');
+      }
+    };
+
+    const handlePageShow = () => {
+      triggerAutomaticRefresh('resume');
+    };
+
+    const handleOnlineReconnect = () => {
+      triggerAutomaticRefresh('online');
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pageshow', handlePageShow);
+    window.addEventListener('online', handleOnlineReconnect);
+
+    // Capacitor Android / iOS native app resume listener (if Capacitor App plugin is present)
+    let capListenerHandle: { remove?: () => Promise<void> | void } | null = null;
+    try {
+      const capAppPlugin = (window as any).Capacitor?.Plugins?.App;
+      if (capAppPlugin && typeof capAppPlugin.addListener === 'function') {
+        const handleOrPromise = capAppPlugin.addListener(
+          'appStateChange',
+          (state: { isActive?: boolean }) => {
+            if (state?.isActive) {
+              triggerAutomaticRefresh('resume');
+            }
+          }
+        );
+        if (handleOrPromise && typeof handleOrPromise.then === 'function') {
+          handleOrPromise.then((h: any) => {
+            capListenerHandle = h;
+          }).catch(() => {});
+        } else {
+          capListenerHandle = handleOrPromise;
+        }
+      }
+    } catch {
+      // Ignore if Capacitor App plugin is unavailable
+    }
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pageshow', handlePageShow);
+      window.removeEventListener('online', handleOnlineReconnect);
+      try {
+        capListenerHandle?.remove?.();
+      } catch {
+        // Ignore cleanup errors
+      }
+    };
+  }, []);
 
   const addSponsor = async (sponsorData: Omit<Sponsor, 'id'>): Promise<string> => {
     if (!isAdminLoggedIn) {

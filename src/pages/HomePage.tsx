@@ -600,7 +600,7 @@ export const HomePage: React.FC<HomePageProps> = ({
               <span>
                 {language === 'am'
                   ? 'ከላይ 5ቱ ክለቦች ይታያሉ። አጠቃላይ ሊጉ 18 ክለቦችን ያካትታል።'
-                  : 'Showing Top 5 clubs. All 18 clubs have completed Round 5.'}
+                  : 'Showing Top 5 clubs across all 18 Ethiopian Premier League teams.'}
               </span>
               <button
                 type="button"

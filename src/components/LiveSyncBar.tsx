@@ -132,7 +132,7 @@ export const LiveSyncBar: React.FC = () => {
             onClick={advanceLeagueMatchday}
             disabled={isSyncing}
             className="hidden lg:flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 text-neutral-300 font-sports font-bold uppercase tracking-wider transition-colors disabled:opacity-50 cursor-pointer"
-            title={language === 'am' ? 'ይፋዊ የሊግ መረጃዎችን አመሳስል' : 'Fetch latest verified standings from TheSportsDB'}
+            title={language === 'am' ? 'ይፋዊ የሊግ መረጃዎችን አመሳስል' : 'Fetch latest verified Ethiopian Premier League standings'}
           >
             <Trophy className="w-3.5 h-3.5 text-amber-400" />
             <span>{language === 'am' ? 'ሊጉን አመሳስል' : 'Sync Official League'}</span>

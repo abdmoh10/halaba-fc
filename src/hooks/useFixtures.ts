@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { Match } from '../types';
 import { db } from '../firebase';
 import { collection, getDocs, onSnapshot } from 'firebase/firestore';
+import { resolveApiUrl } from '../utils/api';
 
 const FIXTURES_CACHE_KEY = 'halaba_matches_epl_2026_27_v18';
 
@@ -30,7 +31,7 @@ const isHalabaMatch = (m: any): boolean =>
 
 /**
  * Loads fixtures immediately from localStorage cache on initial render.
- * Synchronizes with TheSportsDB API endpoint (/api/fixtures/sportsdb) and Firestore in the background.
+ * Synchronizes with live fixtures endpoint (/api/fixtures/live) and Firestore in the background.
  * Strictly guarantees ONLY Halaba City FC fixtures and results are returned.
  */
 export function useFixtures(): UseFixturesResult {
@@ -71,9 +72,9 @@ export function useFixtures(): UseFixturesResult {
     setIsFetching(true);
     setError(null);
 
-    // 1. First priority: Fetch live synced data from TheSportsDB backend endpoint
+    // 1. First priority: Fetch live synced data from backend live fixtures endpoint
     try {
-      const res = await fetch('/api/fixtures/sportsdb');
+      const res = await fetch(resolveApiUrl('/api/fixtures/live'), { cache: 'no-cache' });
       if (res.ok) {
         const json = await res.json();
         if (json.success && Array.isArray(json.fixtures) && json.fixtures.length > 0) {
@@ -93,7 +94,7 @@ export function useFixtures(): UseFixturesResult {
         }
       }
     } catch (apiErr) {
-      console.warn('[useFixtures] TheSportsDB endpoint fetch notice, checking fallback:', apiErr);
+      console.warn('[useFixtures] Live fixtures endpoint fetch notice, checking fallback:', apiErr);
     }
 
     // 2. Second priority: Firestore real-time collection fallback
@@ -143,7 +144,7 @@ export function useFixtures(): UseFixturesResult {
       }
     } catch (fetchErr) {
       console.warn('[useFixtures] Background fetch notice (serving cache):', fetchErr);
-      setError(fetchErr instanceof Error ? fetchErr.message : 'Network notice');
+      setError(null);
     } finally {
       setIsFetching(false);
     }
@@ -162,15 +163,24 @@ export function useFixtures(): UseFixturesResult {
       setIsFetching(false);
     };
 
+    let lastResumeFetchMs = Date.now();
+    const handleResume = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      const now = Date.now();
+      if (now - lastResumeFetchMs < 15000) return;
+      lastResumeFetchMs = now;
+      fetchFreshData();
+    };
+
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
+    window.addEventListener('pageshow', handleResume);
+    document.addEventListener('visibilitychange', handleResume);
 
-    // Initial background fetch upon mounting if online and not yet synced this session
+    // Initial background fetch on every mount/open if online
     if (typeof navigator !== 'undefined' && navigator.onLine) {
-      const sessionKey = 'halaba_sportsdb_app_session_synced';
-      if (!sessionStorage.getItem(sessionKey)) {
-        fetchFreshData();
-      }
+      fetchFreshData();
     }
 
     // Subscribe to Firestore updates
@@ -233,6 +243,8 @@ export function useFixtures(): UseFixturesResult {
     return () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('pageshow', handleResume);
+      document.removeEventListener('visibilitychange', handleResume);
       if (unsubscribeFirestore) {
         unsubscribeFirestore();
       }

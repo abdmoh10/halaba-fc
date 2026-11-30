@@ -69,7 +69,67 @@ export interface ApiFetchResult<T> {
   isHtmlFallback?: boolean;
   isNetworkError?: boolean;
   isOffline?: boolean;
+  isServiceLimited?: boolean;
   errorKind?: ApiErrorKind;
+}
+
+export function isQuotaOrServiceLimitError(status: number, message?: string): boolean {
+  if (status === 402 || status === 429 || status === 500 || status === 502 || status === 503 || status === 504 || status === 529) {
+    return true;
+  }
+  if (!message) return false;
+  const lower = message.toLowerCase();
+  return (
+    lower.includes('quota') ||
+    lower.includes('limit') ||
+    lower.includes('exceeded') ||
+    lower.includes('too many') ||
+    lower.includes('rate') ||
+    lower.includes('resource-exhausted') ||
+    lower.includes('d1_error') ||
+    lower.includes('unavailable') ||
+    lower.includes('overloaded') ||
+    lower.includes('capacity')
+  );
+}
+
+export function isServiceLimitLikeResult(res: ApiFetchResult<unknown> | null | undefined): boolean {
+  if (!res || res.ok) return false;
+  return Boolean(
+    res.isOffline ||
+      res.isNetworkError ||
+      res.isHtmlFallback ||
+      res.isServiceLimited ||
+      res.errorKind === 'invalid_json' ||
+      isQuotaOrServiceLimitError(res.status, res.error)
+  );
+}
+
+export function isFirestoreLimitError(error: unknown): boolean {
+  if (!error) return false;
+  const code = typeof (error as any)?.code === 'string' ? (error as any).code.toLowerCase() : '';
+  const msg =
+    error instanceof Error
+      ? error.message.toLowerCase()
+      : typeof (error as any)?.message === 'string'
+      ? String((error as any).message).toLowerCase()
+      : String(error).toLowerCase();
+  return (
+    code.includes('resource-exhausted') ||
+    code.includes('unavailable') ||
+    code.includes('deadline-exceeded') ||
+    code.includes('aborted') ||
+    code.includes('permission-denied') ||
+    code.includes('failed-precondition') ||
+    msg.includes('quota') ||
+    msg.includes('limit') ||
+    msg.includes('exceeded') ||
+    msg.includes('resource-exhausted') ||
+    msg.includes('resource exhausted') ||
+    msg.includes('too many') ||
+    msg.includes('unavailable') ||
+    msg.includes('offline')
+  );
 }
 
 export async function apiFetchJson<T = Record<string, unknown>>(
@@ -84,14 +144,16 @@ export async function apiFetchJson<T = Record<string, unknown>>(
       headers.set('Accept', 'application/json');
     }
 
+    const method = (init.method || 'GET').toUpperCase();
     const res = await fetch(url, {
+      cache: init.cache ?? (method === 'GET' ? 'no-cache' : 'no-store'),
       ...init,
       headers,
     });
 
     const contentType = (res.headers.get('content-type') || '').toLowerCase();
 
-    // Local Vite dev server (server.ts SPA fallback) and static mirrors return 200 text/html for unknown /api/* routes
+    // Local Vite dev server (server.ts SPA fallback) and Cloudflare quota/static mirrors return text/html
     if (!contentType.includes('application/json')) {
       return {
         ok: false,
@@ -99,6 +161,7 @@ export async function apiFetchJson<T = Record<string, unknown>>(
         data: null,
         error: `Non-JSON response (${res.status}) from ${path}`,
         isHtmlFallback: contentType.includes('text/html') || res.status === 200 || res.status === 404,
+        isServiceLimited: true,
         errorKind: 'html_fallback',
       };
     }
@@ -112,6 +175,7 @@ export async function apiFetchJson<T = Record<string, unknown>>(
         status: res.status,
         data: null,
         error: 'Invalid JSON response payload.',
+        isServiceLimited: true,
         errorKind: 'invalid_json',
       };
     }
@@ -126,6 +190,7 @@ export async function apiFetchJson<T = Record<string, unknown>>(
         status: res.status,
         data: parsed as T,
         error: serverErr,
+        isServiceLimited: isQuotaOrServiceLimitError(res.status, serverErr),
         errorKind: 'http',
       };
     }
@@ -148,6 +213,7 @@ export async function apiFetchJson<T = Record<string, unknown>>(
         : 'CORS or network error reaching API.',
       isNetworkError: true,
       isOffline,
+      isServiceLimited: true,
       errorKind: isOffline ? 'offline' : 'cors_or_network',
     };
   }
@@ -174,11 +240,13 @@ export async function adminApiFetchJson<T = Record<string, unknown>>(
   try {
     authHeaders = await getFirebaseAdminAuthHeaders();
   } catch (err: any) {
+    const message = err && err.message ? String(err.message) : 'Unauthorized: No active Firebase administrator session.';
     return {
       ok: false,
       status: 401,
       data: null,
-      error: err && err.message ? String(err.message) : 'Unauthorized: No active Firebase administrator session.',
+      error: message,
+      isServiceLimited: isFirestoreLimitError(err),
       errorKind: 'http',
     };
   }

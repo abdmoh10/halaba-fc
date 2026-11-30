@@ -9,6 +9,7 @@ import {
   fetchOfficialSportsDbStandings,
   parseSportsDbMatchStatus,
   resolveAuthoritativeEplVenue,
+  toProxiedBadgeUrl,
 } from './cf-lib/sportsdb';
 import { isAuthorizedClubAdmin, verifyFirebaseIdToken } from './cf-lib/firebaseAuth';
 
@@ -865,20 +866,82 @@ async function startServer() {
     return res.json({ success: true, count: donations.length, donations });
   });
 
-  // In-memory cache for dev standings from TheSportsDB
+  /**
+   * GET /api/club-badge
+   * Same-origin allowlisted proxy for club crest images and server-side badge lookups.
+   */
+  const BADGE_FILE_REGEX = /^[A-Za-z0-9_-]{1,120}\.(?:png|jpe?g|webp)$/i;
+  app.get('/api/club-badge', async (req: Request, res: Response) => {
+    const badgeFile = typeof req.query.b === 'string' ? req.query.b.trim() : '';
+    const teamQuery = typeof req.query.team === 'string' ? req.query.team.trim() : '';
+    const teamIdParam = typeof req.query.id === 'string' ? req.query.id.trim() : '';
+
+    if (teamQuery || teamIdParam) {
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      try {
+        let apiUrl: string;
+        if (/^\d{1,16}$/.test(teamIdParam)) {
+          apiUrl = `https://www.thesportsdb.com/api/v1/json/123/lookupteam.php?id=${encodeURIComponent(teamIdParam)}`;
+        } else if (teamQuery.length >= 2 && teamQuery.length <= 80) {
+          apiUrl = `https://www.thesportsdb.com/api/v1/json/123/searchteams.php?t=${encodeURIComponent(teamQuery)}`;
+        } else {
+          return res.status(400).json({ success: false, badgeUrl: null });
+        }
+
+        const upstream = await fetch(apiUrl);
+        if (!upstream.ok) {
+          return res.json({ success: true, badgeUrl: null });
+        }
+        const data = (await upstream.json()) as any;
+        const teamObj = data?.teams?.[0];
+        const rawBadge = teamObj?.strBadge || teamObj?.strTeamBadge || null;
+        const proxiedBadge = toProxiedBadgeUrl(typeof rawBadge === 'string' ? rawBadge : null) || null;
+        return res.json({ success: true, badgeUrl: proxiedBadge });
+      } catch {
+        return res.json({ success: true, badgeUrl: null });
+      }
+    }
+
+    if (!BADGE_FILE_REGEX.test(badgeFile)) {
+      return res.status(400).send('Invalid badge identifier');
+    }
+
+    try {
+      let upstreamRes = await fetch(`https://r2.thesportsdb.com/images/media/team/badge/${badgeFile}`);
+      if (upstreamRes.status === 404) {
+        upstreamRes = await fetch(`https://www.thesportsdb.com/images/media/team/badge/${badgeFile}`);
+      }
+      if (!upstreamRes.ok) {
+        return res.status(upstreamRes.status === 404 ? 404 : 502).send('Badge not found');
+      }
+      const contentType = (upstreamRes.headers.get('content-type') || '').toLowerCase();
+      if (!contentType.startsWith('image/')) {
+        return res.status(502).send('Invalid upstream image type');
+      }
+      const buffer = Buffer.from(await upstreamRes.arrayBuffer());
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Cache-Control', 'public, max-age=2592000, stale-while-revalidate=604800');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      return res.send(buffer);
+    } catch {
+      return res.status(502).send('Failed to load badge');
+    }
+  });
+
+  // In-memory cache for dev standings from live league feed
   let cachedStandings: any[] | null = null;
   let cachedStandingsSeason = '2026-2027';
   let lastStandingsSyncTime = 0;
 
   /**
-   * GET /api/standings/sportsdb
-   * Fetches official Ethiopian Premier League standings from TheSportsDB (League ID 4959)
+   * GET /api/standings/live (plus legacy alias /api/standings/sportsdb for older APKs)
+   * Fetches official Ethiopian Premier League standings from the upstream league feed
    */
-  app.get('/api/standings/sportsdb', async (req: Request, res: Response) => {
+  const handleStandingsLive = async (req: Request, res: Response) => {
     try {
       const season = typeof req.query.season === 'string' && req.query.season.trim() ? req.query.season.trim() : '2026-2027';
       const strict = req.query.strict === '1' || req.query.strict === 'true';
-      const bypassCache = req.query.refresh === '1' || strict;
+      const bypassCache = req.query.refresh === '1';
 
       const now = Date.now();
       if (
@@ -886,33 +949,45 @@ async function startServer() {
         cachedStandings &&
         cachedStandings.length >= 18 &&
         cachedStandingsSeason === season &&
-        now - lastStandingsSyncTime < 180000
+        now - lastStandingsSyncTime < 600000
       ) {
         const cachedHalaba = cachedStandings.find((t: any) => t.isHalaba || t.teamId === 'halaba');
         return res.json({
           success: true,
           liveFetched: true,
-          source: 'TheSportsDB (Cached)',
+          source: 'Official League Feed (Cached)',
           league: 'Ethiopian Premier League',
-          leagueId: '4959',
           season,
-          round: `Round ${cachedHalaba?.played || 6} Completed`,
+          round: `Round ${cachedHalaba?.played || 7} Completed`,
           count: cachedStandings.length,
           standings: cachedStandings,
         });
       }
 
-      console.log('[SportsDB Sync] Fetching official Ethiopian Premier League table from TheSportsDB...');
+      console.log('[League Sync] Fetching official Ethiopian Premier League table...');
       const result = await fetchOfficialSportsDbStandings({
         season,
         requireLiveSuccess: strict,
       });
 
       if (!result.ok) {
+        if (!bypassCache && cachedStandings && cachedStandings.length >= 18 && cachedStandingsSeason === season) {
+          const cachedHalaba = cachedStandings.find((t: any) => t.isHalaba || t.teamId === 'halaba');
+          return res.json({
+            success: true,
+            liveFetched: true,
+            source: 'Official League Feed (Cached)',
+            league: 'Ethiopian Premier League',
+            season,
+            round: `Round ${cachedHalaba?.played || 7} Completed`,
+            count: cachedStandings.length,
+            standings: cachedStandings,
+          });
+        }
         return res.status(502).json({
           success: false,
           liveFetched: false,
-          error: result.error || 'Failed to sync standings from TheSportsDB',
+          error: result.error || 'Failed to sync official league standings',
         });
       }
 
@@ -929,32 +1004,33 @@ async function startServer() {
         liveFetched: result.liveFetched,
         source: result.source,
         league: 'Ethiopian Premier League',
-        leagueId: '4959',
         season,
-        round: `Round ${liveHalaba?.played || 6} Completed`,
+        round: `Round ${liveHalaba?.played || 7} Completed`,
         count: result.standings.length,
         standings: result.standings,
       });
     } catch (err: any) {
-      console.warn('[Notice fetching standings from TheSportsDB]:', err?.message || err);
+      console.warn('[Notice fetching live standings]:', err?.message || err);
       return res.status(500).json({
         success: false,
         liveFetched: false,
-        error: 'Failed to sync standings from TheSportsDB',
+        error: 'Failed to sync official league standings',
       });
     }
-  });
+  };
+  app.get('/api/standings/live', handleStandingsLive);
+  app.get('/api/standings/sportsdb', handleStandingsLive);
 
-  // In-memory cache for Halaba City fixtures from TheSportsDB
+  // In-memory cache for Halaba City fixtures from live league feed
   let cachedHalabaFixtures: any[] | null = null;
   let lastFixturesSyncTime = 0;
 
   /**
-   * GET /api/fixtures/sportsdb
-   * Fetches official Halaba City FC fixtures and results from TheSportsDB (Ethiopian Premier League, League 4959, Season 2026-2027)
+   * GET /api/fixtures/live (plus legacy alias /api/fixtures/sportsdb for older APKs)
+   * Fetches official Halaba City FC fixtures and results (Ethiopian Premier League, Season 2026-2027)
    * Strictly filters and delivers ONLY fixtures and results involving Halaba City FC.
    */
-  app.get('/api/fixtures/sportsdb', async (_req: Request, res: Response) => {
+  const handleFixturesLive = async (_req: Request, res: Response) => {
     try {
       const now = Date.now();
       const hasLiveCached = Boolean(cachedHalabaFixtures?.some((m: any) => m.status === 'LIVE'));
@@ -962,14 +1038,14 @@ async function startServer() {
       if (cachedHalabaFixtures && cachedHalabaFixtures.length > 0 && now - lastFixturesSyncTime < cacheTtlMs) {
         return res.json({
           success: true,
-          source: 'TheSportsDB (Cached)',
+          source: 'Official League Feed (Cached)',
           season: '2026-2027',
           count: cachedHalabaFixtures.length,
           fixtures: cachedHalabaFixtures,
         });
       }
 
-      const HALABA_SPORTSDB_ID = '157333';
+      const HALABA_UPSTREAM_ID = '157333';
 
       const parseSafeJson = async (response: globalThis.Response): Promise<any | null> => {
         if (!response.ok) return null;
@@ -1271,12 +1347,12 @@ async function startServer() {
       const fixturesMap = new Map<string, any>();
       baselineHalabaMatches.forEach((m) => fixturesMap.set(m.id, { ...m }));
 
-      // Fetch live data from TheSportsDB safely
+      // Fetch live data safely from upstream feed on the server
       try {
         const [pastLeagueRes, nextRes, lastRes, round7Res, round8Res] = await Promise.allSettled([
           fetch('https://www.thesportsdb.com/api/v1/json/123/eventspastleague.php?id=4959').then(parseSafeJson),
-          fetch('https://www.thesportsdb.com/api/v1/json/123/eventsnext.php?id=' + HALABA_SPORTSDB_ID).then(parseSafeJson),
-          fetch('https://www.thesportsdb.com/api/v1/json/123/eventslast.php?id=' + HALABA_SPORTSDB_ID).then(parseSafeJson),
+          fetch('https://www.thesportsdb.com/api/v1/json/123/eventsnext.php?id=' + HALABA_UPSTREAM_ID).then(parseSafeJson),
+          fetch('https://www.thesportsdb.com/api/v1/json/123/eventslast.php?id=' + HALABA_UPSTREAM_ID).then(parseSafeJson),
           fetch('https://www.thesportsdb.com/api/v1/json/123/eventsround.php?id=4959&r=7&s=2026-2027').then(parseSafeJson),
           fetch('https://www.thesportsdb.com/api/v1/json/123/eventsround.php?id=4959&r=8&s=2026-2027').then(parseSafeJson),
         ]);
@@ -1313,18 +1389,18 @@ async function startServer() {
           const awayName = String(e.strAwayTeam || '').toLowerCase();
           const evName = String(e.strEvent || '').toLowerCase();
           return (
-            homeId === HALABA_SPORTSDB_ID ||
-            awayId === HALABA_SPORTSDB_ID ||
+            homeId === HALABA_UPSTREAM_ID ||
+            awayId === HALABA_UPSTREAM_ID ||
             homeName.includes('halaba') ||
             awayName.includes('halaba') ||
             evName.includes('halaba')
           );
         });
 
-        // Merge live TheSportsDB data into Halaba fixtures
+        // Merge live data into Halaba fixtures
         halabaEvents.forEach((e) => {
           const roundNum = e.intRound ? parseInt(e.intRound, 10) : null;
-          const matchKey = roundNum ? `m-epl-rd${roundNum}` : `m-sdb-${e.idEvent}`;
+          const matchKey = roundNum ? `m-epl-rd${roundNum}` : `m-ev-${e.idEvent}`;
           const existing = fixturesMap.get(matchKey) || {};
 
           const homeTeam = normalizeTeam(e.strHomeTeam, e.idHomeTeam);
@@ -1343,11 +1419,15 @@ async function startServer() {
             venue: authoritativeVenue,
             homeTeam: {
               ...homeTeam,
-              logo: e.strHomeTeamBadge ? String(e.strHomeTeamBadge).replace('/tiny', '') : existing.homeTeam?.logo,
+              logo: e.strHomeTeamBadge
+                ? toProxiedBadgeUrl(String(e.strHomeTeamBadge))
+                : toProxiedBadgeUrl(existing.homeTeam?.logo),
             },
             awayTeam: {
               ...awayTeam,
-              logo: e.strAwayTeamBadge ? String(e.strAwayTeamBadge).replace('/tiny', '') : existing.awayTeam?.logo,
+              logo: e.strAwayTeamBadge
+                ? toProxiedBadgeUrl(String(e.strAwayTeamBadge))
+                : toProxiedBadgeUrl(existing.awayTeam?.logo),
             },
             status: parsedState.status,
             score: parsedState.score,
@@ -1358,7 +1438,7 @@ async function startServer() {
           });
         });
       } catch (err: any) {
-        console.warn('[SportsDB Fixtures Fetch Notice]:', err?.message || err);
+        console.warn('[League Fixtures Fetch Notice]:', err?.message || err);
       }
 
       // Convert map to array and strictly filter for Halaba matches only
@@ -1381,20 +1461,22 @@ async function startServer() {
 
       return res.json({
         success: true,
-        source: 'TheSportsDB Official Feed',
+        source: 'Official League Live Feed',
         season: '2026-2027',
         league: 'Ethiopian Premier League',
         count: allHalabaFixtures.length,
         fixtures: allHalabaFixtures,
       });
     } catch (err: any) {
-      console.warn('[Error in /api/fixtures/sportsdb]:', err?.message || err);
+      console.warn('[Error in /api/fixtures/live]:', err?.message || err);
       return res.status(500).json({
         success: false,
-        error: 'Failed to sync Halaba fixtures from TheSportsDB',
+        error: 'Failed to sync Halaba fixtures from live feed',
       });
     }
-  });
+  };
+  app.get('/api/fixtures/live', handleFixturesLive);
+  app.get('/api/fixtures/sportsdb', handleFixturesLive);
 
   // Vite Integration
   const isProduction = process.env.NODE_ENV === 'production';

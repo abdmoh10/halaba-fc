@@ -14,6 +14,7 @@ import {
   safeJsonParse,
 } from '../../../cf-lib/d1';
 import { requireAdminAuth } from '../../../cf-lib/firebaseAuth';
+import { toProxiedBadgeUrl } from '../../../cf-lib/sportsdb';
 
 export interface MatchRow {
   id: string;
@@ -42,16 +43,22 @@ export interface MatchRow {
 const VALID_STATUSES = new Set(['UPCOMING', 'LIVE', 'FINISHED', 'POSTPONED']);
 
 export function mapMatchRow(row: MatchRow) {
-  const homeTeam = safeJsonParse(row.home_team_json, {
-    id: 'halaba',
-    name: 'Halaba Ketema',
-    isHalaba: true,
-  });
-  const awayTeam = safeJsonParse(row.away_team_json, {
-    id: 'away',
-    name: 'Opponent',
-    isHalaba: false,
-  });
+  const homeTeam = safeJsonParse<{ id: string; name: string; isHalaba: boolean; logo?: string }>(
+    row.home_team_json,
+    {
+      id: 'halaba',
+      name: 'Halaba Ketema',
+      isHalaba: true,
+    }
+  );
+  const awayTeam = safeJsonParse<{ id: string; name: string; isHalaba: boolean; logo?: string }>(
+    row.away_team_json,
+    {
+      id: 'away',
+      name: 'Opponent',
+      isHalaba: false,
+    }
+  );
   const score = safeJsonParse<{ home: number; away: number } | undefined>(row.score_json, undefined);
   const halftimeScore = safeJsonParse<{ home: number; away: number } | undefined>(
     row.halftime_score_json,
@@ -59,6 +66,13 @@ export function mapMatchRow(row: MatchRow) {
   );
   const liveEvents = safeJsonParse<unknown[] | undefined>(row.live_events_json, undefined);
   const scorers = safeJsonParse<unknown[] | undefined>(row.scorers_json, undefined);
+
+  if (homeTeam && typeof homeTeam.logo === 'string') {
+    homeTeam.logo = toProxiedBadgeUrl(homeTeam.logo);
+  }
+  if (awayTeam && typeof awayTeam.logo === 'string') {
+    awayTeam.logo = toProxiedBadgeUrl(awayTeam.logo);
+  }
 
   return {
     id: row.id,

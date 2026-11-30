@@ -100,13 +100,13 @@ export default defineConfig(() => {
               },
             },
             {
-              urlPattern: /^https:\/\/(?:r2|www)\.thesportsdb\.com\/images\/.*/i,
+              urlPattern: /\/api\/club-badge/i,
               handler: 'CacheFirst',
               options: {
-                cacheName: 'sportsdb-badges-cache',
+                cacheName: 'league-badges-cache',
                 expiration: {
                   maxEntries: 120,
-                  maxAgeSeconds: 60 * 60 * 24 * 60, // 60 days
+                  maxAgeSeconds: 60 * 60 * 24 * 30, // 30 days
                 },
                 cacheableResponse: {
                   statuses: [0, 200],
@@ -114,13 +114,29 @@ export default defineConfig(() => {
               },
             },
             {
-              urlPattern: /^https:\/\/www\.thesportsdb\.com\/api\/.*/i,
-              handler: 'StaleWhileRevalidate',
+              urlPattern: /\/api\/(?:standings|fixtures)\/live/i,
+              handler: 'NetworkFirst',
               options: {
-                cacheName: 'sportsdb-api-cache',
+                cacheName: 'league-feed-cache',
+                networkTimeoutSeconds: 5,
                 expiration: {
                   maxEntries: 50,
-                  maxAgeSeconds: 60 * 60 * 24 * 7, // 7 days
+                  maxAgeSeconds: 60 * 60 * 24 * 7, // 7 days offline fallback
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
+              urlPattern: /\/api\/(?:standings|matches|news|club-settings|players|staff|sponsors|products)(?:\?.*)?$/i,
+              handler: 'NetworkFirst',
+              options: {
+                cacheName: 'club-api-cache',
+                networkTimeoutSeconds: 5,
+                expiration: {
+                  maxEntries: 60,
+                  maxAgeSeconds: 60 * 60 * 24 * 7, // 7 days offline fallback
                 },
                 cacheableResponse: {
                   statuses: [0, 200],

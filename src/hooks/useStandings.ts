@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { StandingTeam } from '../types';
 import { db } from '../firebase';
 import { collection, getDocs, onSnapshot } from 'firebase/firestore';
+import { resolveApiUrl } from '../utils/api';
 
 const STANDINGS_CACHE_KEY = 'halaba_official_epl_standings_v16_18_teams';
 
@@ -81,8 +82,8 @@ export function useStandings(): UseStandingsResult {
     setError(null);
 
     try {
-      // 1. First priority: Fetch from backend proxy (TheSportsDB) to consume ZERO Firestore reads
-      const res = await fetch('/api/standings/sportsdb');
+      // 1. First priority: Fetch from backend live league endpoint to consume ZERO Firestore reads
+      const res = await fetch(resolveApiUrl('/api/standings/live'), { cache: 'no-cache' });
       if (res.ok) {
         const json = await res.json();
         if (json.success && Array.isArray(json.standings) && json.standings.length > 0) {
@@ -98,6 +99,7 @@ export function useStandings(): UseStandingsResult {
         }
       }
 
+      setError(null);
       // 2. Second priority: Firestore fallback only if backend proxy is unavailable
       const standingsRef = collection(db, 'standings');
       const snapshot = await getDocs(standingsRef);
@@ -148,9 +150,9 @@ export function useStandings(): UseStandingsResult {
         }
       }
     } catch (fetchErr) {
-      // If network fails, gracefully log and keep cached data without breaking UI
+      // Silently keep serving cached data without displaying errors when limits or offline conditions occur
       console.warn('[useStandings] Background fetch notice (serving cache):', fetchErr);
-      setError(fetchErr instanceof Error ? fetchErr.message : 'Network error');
+      setError(null);
     } finally {
       setIsFetching(false);
     }
@@ -170,8 +172,20 @@ export function useStandings(): UseStandingsResult {
       setIsFetching(false);
     };
 
+    let lastResumeFetchMs = Date.now();
+    const handleResume = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      const now = Date.now();
+      if (now - lastResumeFetchMs < 15000) return;
+      lastResumeFetchMs = now;
+      fetchFreshData();
+    };
+
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
+    window.addEventListener('pageshow', handleResume);
+    document.addEventListener('visibilitychange', handleResume);
 
     // Initial background fetch upon mounting if online
     if (typeof navigator !== 'undefined' && navigator.onLine) {
@@ -246,6 +260,8 @@ export function useStandings(): UseStandingsResult {
     return () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('pageshow', handleResume);
+      document.removeEventListener('visibilitychange', handleResume);
       if (unsubscribeFirestore) {
         unsubscribeFirestore();
       }

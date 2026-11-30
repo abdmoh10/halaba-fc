@@ -28,27 +28,58 @@ export interface FetchSportsDbStandingsResult {
   error?: string;
 }
 
-export const BASE_EPL_CUTOFF_DATE = '2026-11-27';
+export const BASE_EPL_CUTOFF_DATE = '2026-11-30';
+
+const BADGE_FILE_REGEX = /^[A-Za-z0-9_-]{1,120}\.(?:png|jpe?g|webp)$/i;
+
+/**
+ * Rewrites external upstream club badge URLs to the local same-origin /api/club-badge proxy
+ * without exposing upstream CDN hostnames in public API responses or HTML/DOM.
+ */
+export function toProxiedBadgeUrl(rawUrl?: string | null): string | undefined {
+  if (!rawUrl || typeof rawUrl !== 'string') return undefined;
+  const cleaned = rawUrl.trim().replace(/\/tiny$/i, '');
+  if (!cleaned) return undefined;
+  if (cleaned.startsWith('/api/club-badge') || cleaned.startsWith('/images/') || cleaned.startsWith('./images/') || cleaned.startsWith('data:image/')) {
+    return cleaned;
+  }
+  try {
+    const parsed = new URL(cleaned);
+    if (
+      parsed.protocol === 'https:' &&
+      (parsed.hostname === 'r2.thesportsdb.com' || parsed.hostname === 'www.thesportsdb.com') &&
+      parsed.pathname.startsWith('/images/media/team/badge/')
+    ) {
+      const fileName = parsed.pathname.slice('/images/media/team/badge/'.length).replace(/\/tiny$/i, '');
+      if (BADGE_FILE_REGEX.test(fileName)) {
+        return `/api/club-badge?b=${encodeURIComponent(fileName)}`;
+      }
+    }
+  } catch {
+    // Ignore malformed URLs
+  }
+  return cleaned;
+}
 
 export const BASE_EPL_STANDINGS: Omit<StandingTeamRecord, 'position'>[] = [
-  { teamId: 'negelle', teamName: 'Negele Arsi FC', played: 6, won: 4, drawn: 2, lost: 0, goalsFor: 8, goalsAgainst: 2, goalDifference: 6, points: 14, form: ['D', 'W', 'W', 'W', 'W'], isHalaba: false, badgeUrl: 'https://r2.thesportsdb.com/images/media/team/badge/3vj7z31760913824.png' },
-  { teamId: 'bahirdar', teamName: 'Bahir Dar Kenema', played: 6, won: 3, drawn: 2, lost: 1, goalsFor: 10, goalsAgainst: 6, goalDifference: 4, points: 11, form: ['L', 'W', 'D', 'W', 'D'], isHalaba: false, badgeUrl: 'https://r2.thesportsdb.com/images/media/team/badge/o25wvi1790265058.png' },
-  { teamId: 'defence', teamName: 'Mechal (Defence Force)', played: 6, won: 3, drawn: 2, lost: 1, goalsFor: 5, goalsAgainst: 2, goalDifference: 3, points: 11, form: ['L', 'W', 'W', 'D', 'D'], isHalaba: false, badgeUrl: 'https://r2.thesportsdb.com/images/media/team/badge/o1ig4m1760893133.png' },
-  { teamId: 'cbe_sa', teamName: 'Ethiopia Nigd Bank (CBE SA)', played: 6, won: 3, drawn: 2, lost: 1, goalsFor: 5, goalsAgainst: 4, goalDifference: 1, points: 11, form: ['W', 'D', 'D', 'L', 'W'], isHalaba: false, badgeUrl: 'https://r2.thesportsdb.com/images/media/team/badge/fn7am21727368578.png' },
-  { teamId: 'electric', teamName: 'Ethio Electric', played: 6, won: 3, drawn: 1, lost: 2, goalsFor: 3, goalsAgainst: 2, goalDifference: 1, points: 10, form: ['D', 'W', 'W', 'L', 'W'], isHalaba: false, badgeUrl: 'https://r2.thesportsdb.com/images/media/team/badge/nywmq91790265280.png' },
-  { teamId: 'saintgeorge', teamName: 'Saint George SC (Kidus Giorgis)', played: 6, won: 2, drawn: 3, lost: 1, goalsFor: 8, goalsAgainst: 6, goalDifference: 2, points: 9, form: ['L', 'D', 'D', 'W', 'W'], isHalaba: false, badgeUrl: 'https://r2.thesportsdb.com/images/media/team/badge/r5orqa1615830067.png' },
+  { teamId: 'negelle', teamName: 'Negelle Arsi', played: 7, won: 4, drawn: 2, lost: 1, goalsFor: 8, goalsAgainst: 4, goalDifference: 4, points: 14, form: ['L', 'W', 'W', 'W', 'W'], isHalaba: false, badgeUrl: '/api/club-badge?b=3vj7z31760913824.png' },
+  { teamId: 'bahirdar', teamName: 'Bahir Dar Kenema', played: 7, won: 3, drawn: 3, lost: 1, goalsFor: 10, goalsAgainst: 6, goalDifference: 4, points: 12, form: ['D', 'D', 'W', 'D', 'W'], isHalaba: false, badgeUrl: '/api/club-badge?b=o25wvi1790265058.png' },
+  { teamId: 'defence', teamName: 'Mechal', played: 7, won: 3, drawn: 3, lost: 1, goalsFor: 5, goalsAgainst: 2, goalDifference: 3, points: 12, form: ['D', 'D', 'D', 'W', 'W'], isHalaba: false, badgeUrl: '/api/club-badge?b=o1ig4m1760893133.png' },
+  { teamId: 'shaggar', teamName: 'Shaggar City FC (Sheger Ketema)', played: 7, won: 3, drawn: 2, lost: 2, goalsFor: 7, goalsAgainst: 6, goalDifference: 1, points: 11, form: ['L', 'D', 'L', 'W', 'W'], isHalaba: false, badgeUrl: '/api/club-badge?b=shaggar_city_epl.png' },
+  { teamId: 'cbe_sa', teamName: 'Ethiopia Nigd Bank (CBE SA)', played: 6, won: 3, drawn: 2, lost: 1, goalsFor: 5, goalsAgainst: 4, goalDifference: 1, points: 11, form: ['W', 'L', 'D', 'D', 'W'], isHalaba: false, badgeUrl: '/api/club-badge?b=fn7am21727368578.png' },
+  { teamId: 'electric', teamName: 'Ethio Electric', played: 7, won: 3, drawn: 2, lost: 2, goalsFor: 4, goalsAgainst: 3, goalDifference: 1, points: 11, form: ['D', 'W', 'L', 'W', 'W'], isHalaba: false, badgeUrl: '/api/club-badge?b=nywmq91790265280.png' },
+  { teamId: 'saintgeorge', teamName: 'Saint George SC (Kidus Giorgis)', played: 7, won: 2, drawn: 4, lost: 1, goalsFor: 8, goalsAgainst: 6, goalDifference: 2, points: 10, form: ['D', 'D', 'W', 'W', 'D'], isHalaba: false, badgeUrl: '/api/club-badge?b=r5orqa1615830067.png' },
+  { teamId: 'wolaitta', teamName: 'Wolaitta Dicha (Welayta Dicha)', played: 7, won: 2, drawn: 3, lost: 2, goalsFor: 11, goalsAgainst: 6, goalDifference: 5, points: 9, form: ['L', 'W', 'W', 'L', 'D'], isHalaba: false, badgeUrl: '/api/club-badge?b=zveh4e1615830076.png' },
+  { teamId: 'adama', teamName: 'Adama Kenema SC', played: 7, won: 2, drawn: 3, lost: 2, goalsFor: 5, goalsAgainst: 4, goalDifference: 1, points: 9, form: ['D', 'L', 'D', 'L', 'W'], isHalaba: false, badgeUrl: '/api/club-badge?b=4yijrk1615830040.png' },
   { teamId: 'halaba', teamName: 'Halaba Ketema (በርበሬዎቹ)', played: 7, won: 2, drawn: 3, lost: 2, goalsFor: 6, goalsAgainst: 11, goalDifference: -5, points: 9, form: ['D', 'L', 'W', 'L', 'D'], isHalaba: true, badgeUrl: '/images/halaba-city-fc-logo.png' },
-  { teamId: 'wolaitta', teamName: 'Wolaitta Dicha (Welayta Dicha)', played: 6, won: 2, drawn: 2, lost: 2, goalsFor: 11, goalsAgainst: 6, goalDifference: 5, points: 8, form: ['D', 'L', 'W', 'W', 'L'], isHalaba: false, badgeUrl: 'https://r2.thesportsdb.com/images/media/team/badge/zveh4e1615830076.png' },
-  { teamId: 'shaggar', teamName: 'Shaggar City FC (Sheger Ketema)', played: 6, won: 2, drawn: 2, lost: 2, goalsFor: 6, goalsAgainst: 6, goalDifference: 0, points: 8, form: ['D', 'L', 'D', 'L', 'W'], isHalaba: false, badgeUrl: 'https://r2.thesportsdb.com/images/media/team/badge/shaggar_city_epl.png' },
-  { teamId: 'bunna', teamName: 'Ethiopian Coffee SC (Bunna)', played: 7, won: 2, drawn: 2, lost: 3, goalsFor: 5, goalsAgainst: 8, goalDifference: -3, points: 8, form: ['L', 'L', 'D', 'W', 'D'], isHalaba: false, badgeUrl: 'https://r2.thesportsdb.com/images/media/team/badge/welkj51790265316.png' },
-  { teamId: 'insurance', teamName: 'Ethiopian Medhin (Insurance)', played: 5, won: 2, drawn: 1, lost: 2, goalsFor: 8, goalsAgainst: 8, goalDifference: 0, points: 7, form: ['W', 'D', 'L', 'W', 'L'], isHalaba: false, badgeUrl: 'https://r2.thesportsdb.com/images/media/team/badge/oboroa1776295149.png' },
-  { teamId: 'adama', teamName: 'Adama Kenema SC', played: 6, won: 1, drawn: 3, lost: 2, goalsFor: 3, goalsAgainst: 4, goalDifference: -1, points: 6, form: ['D', 'D', 'L', 'D', 'L'], isHalaba: false, badgeUrl: 'https://r2.thesportsdb.com/images/media/team/badge/4yijrk1615830040.png' },
-  { teamId: 'hawassa', teamName: 'Hawassa Kenema SC', played: 5, won: 1, drawn: 2, lost: 2, goalsFor: 5, goalsAgainst: 6, goalDifference: -1, points: 5, form: ['L', 'D', 'D', 'W', 'L'], isHalaba: false, badgeUrl: 'https://r2.thesportsdb.com/images/media/team/badge/hawassa_city_sc.png' },
-  { teamId: 'sidama', teamName: 'Sidama Coffee SC (Sidama Bunna)', played: 3, won: 1, drawn: 1, lost: 1, goalsFor: 2, goalsAgainst: 2, goalDifference: 0, points: 4, form: ['L', 'D', 'W'], isHalaba: false, badgeUrl: 'https://r2.thesportsdb.com/images/media/team/badge/t0057h1615830065.png' },
-  { teamId: 'hosaena', teamName: 'Hadiya Hossana', played: 5, won: 1, drawn: 1, lost: 3, goalsFor: 3, goalsAgainst: 6, goalDifference: -3, points: 4, form: ['L', 'D', 'W', 'L', 'L'], isHalaba: false, badgeUrl: 'https://r2.thesportsdb.com/images/media/team/badge/9f0ozj1790265391.png' },
-  { teamId: 'fasil', teamName: 'Fasil Kenema', played: 5, won: 0, drawn: 3, lost: 2, goalsFor: 3, goalsAgainst: 5, goalDifference: -2, points: 3, form: ['D', 'D', 'L', 'D', 'L'], isHalaba: false, badgeUrl: 'https://r2.thesportsdb.com/images/media/team/badge/xivgrb1790265423.png' },
-  { teamId: 'welwalo', teamName: 'Welwalo Adigrat Univ.', played: 4, won: 0, drawn: 3, lost: 1, goalsFor: 2, goalsAgainst: 4, goalDifference: -2, points: 3, form: ['D', 'L', 'D', 'D'], isHalaba: false, badgeUrl: 'https://r2.thesportsdb.com/images/media/team/badge/x1aihm1727368029.png' },
-  { teamId: 'gamochencha', teamName: 'Gamo Chencha', played: 5, won: 0, drawn: 1, lost: 4, goalsFor: 1, goalsAgainst: 6, goalDifference: -5, points: 1, form: ['L', 'L', 'D', 'L', 'L'], isHalaba: false, badgeUrl: 'https://r2.thesportsdb.com/images/media/team/badge/o3yz391790265452.png' },
+  { teamId: 'bunna', teamName: 'Ethiopian Coffee SC (Bunna)', played: 7, won: 2, drawn: 2, lost: 3, goalsFor: 5, goalsAgainst: 8, goalDifference: -3, points: 8, form: ['L', 'L', 'D', 'W', 'D'], isHalaba: false, badgeUrl: '/api/club-badge?b=welkj51790265316.png' },
+  { teamId: 'sidama', teamName: 'Sidama Coffee SC (Sidama Bunna)', played: 4, won: 2, drawn: 1, lost: 1, goalsFor: 4, goalsAgainst: 2, goalDifference: 2, points: 7, form: ['L', 'D', 'W', 'W'], isHalaba: false, badgeUrl: '/api/club-badge?b=45f96b1790265577.png' },
+  { teamId: 'insurance', teamName: 'Ethiopian Medhin (Insurance)', played: 5, won: 2, drawn: 1, lost: 2, goalsFor: 8, goalsAgainst: 8, goalDifference: 0, points: 7, form: ['W', 'D', 'L', 'W', 'L'], isHalaba: false, badgeUrl: '/api/club-badge?b=oboroa1776295149.png' },
+  { teamId: 'hawassa', teamName: 'Hawassa Kenema SC', played: 6, won: 1, drawn: 2, lost: 3, goalsFor: 5, goalsAgainst: 8, goalDifference: -3, points: 5, form: ['D', 'D', 'W', 'L', 'L'], isHalaba: false, badgeUrl: '/api/club-badge?b=hawassa_city_sc.png' },
+  { teamId: 'hosaena', teamName: 'Hadiya Hossana', played: 6, won: 1, drawn: 2, lost: 3, goalsFor: 4, goalsAgainst: 7, goalDifference: -3, points: 5, form: ['D', 'W', 'L', 'L', 'D'], isHalaba: false, badgeUrl: '/api/club-badge?b=9f0ozj1790265391.png' },
+  { teamId: 'fasil', teamName: 'Fasil Kenema', played: 5, won: 0, drawn: 3, lost: 2, goalsFor: 3, goalsAgainst: 5, goalDifference: -2, points: 3, form: ['D', 'D', 'L', 'D', 'L'], isHalaba: false, badgeUrl: '/api/club-badge?b=xivgrb1790265423.png' },
+  { teamId: 'welwalo', teamName: 'Welwalo Adigrat Univ.', played: 5, won: 0, drawn: 3, lost: 2, goalsFor: 2, goalsAgainst: 5, goalDifference: -3, points: 3, form: ['D', 'L', 'D', 'D', 'L'], isHalaba: false, badgeUrl: '/api/club-badge?b=x1aihm1727368029.png' },
+  { teamId: 'gamochencha', teamName: 'Gamo Chencha', played: 6, won: 0, drawn: 1, lost: 5, goalsFor: 1, goalsAgainst: 7, goalDifference: -6, points: 1, form: ['L', 'D', 'L', 'L', 'L'], isHalaba: false, badgeUrl: '/api/club-badge?b=o3yz391790265452.png' },
 ];
 
 export function normalizeEplId(strTeam: string, idTeam?: string): string {
@@ -371,15 +402,15 @@ export async function fetchOfficialSportsDbStandings(options?: {
       `https://www.thesportsdb.com/api/v1/json/123/lookuptable.php?l=4959&s=${encodeURIComponent(season)}`
     );
     if (!response.ok) {
-      fetchError = `Upstream SportsDB returned HTTP ${response.status}.`;
+      fetchError = `Upstream league feed returned HTTP ${response.status}.`;
     } else {
       data = await parseSafeJson(response);
       if (!data) {
-        fetchError = 'Upstream SportsDB returned a non-JSON response.';
+        fetchError = 'Upstream league feed returned a non-JSON response.';
       }
     }
   } catch (err: unknown) {
-    fetchError = err instanceof Error ? err.message : 'Network error reaching TheSportsDB.';
+    fetchError = err instanceof Error ? err.message : 'Network error reaching upstream league feed.';
   }
 
   const hasLiveTable = Boolean(data && Array.isArray(data.table) && data.table.length > 0);
@@ -388,9 +419,9 @@ export async function fetchOfficialSportsDbStandings(options?: {
       return {
         ok: false,
         liveFetched: false,
-        source: 'TheSportsDB',
+        source: 'Official League Feed',
         standings: [],
-        error: fetchError || 'TheSportsDB returned an empty standings table; existing standings preserved.',
+        error: fetchError || 'Upstream league feed returned an empty standings table; existing standings preserved.',
       };
     }
 
@@ -403,7 +434,7 @@ export async function fetchOfficialSportsDbStandings(options?: {
     return {
       ok: true,
       liveFetched: false,
-      source: 'TheSportsDB Fallback Seed',
+      source: 'Official League Baseline',
       standings: fallbackList,
       error: fetchError,
     };
@@ -424,8 +455,8 @@ export async function fetchOfficialSportsDbStandings(options?: {
         }
       }
 
-      // Inspect Round 7 onward incrementally, stopping as soon as a round has no finished events
-      for (let r = 7; r <= 12; r++) {
+      // Inspect Round 8 onward incrementally, stopping as soon as a round has no finished events
+      for (let r = 8; r <= 14; r++) {
         const rRes = await doFetch(
           `https://www.thesportsdb.com/api/v1/json/123/eventsround.php?id=4959&r=${r}&s=${encodeURIComponent(season)}`
         );
@@ -477,8 +508,8 @@ export async function fetchOfficialSportsDbStandings(options?: {
             homeRec.points += 1;
             homeRec.form = [...homeRec.form, 'D' as const].slice(-5);
           }
-          if (ev.strHomeTeamBadge && !homeRec.isHalaba && !homeRec.badgeUrl?.includes('thesportsdb')) {
-            homeRec.badgeUrl = String(ev.strHomeTeamBadge).replace('/tiny', '');
+          if (ev.strHomeTeamBadge && !homeRec.isHalaba && !homeRec.badgeUrl?.includes('/api/club-badge')) {
+            homeRec.badgeUrl = toProxiedBadgeUrl(String(ev.strHomeTeamBadge));
           }
         }
 
@@ -499,8 +530,8 @@ export async function fetchOfficialSportsDbStandings(options?: {
             awayRec.points += 1;
             awayRec.form = [...awayRec.form, 'D' as const].slice(-5);
           }
-          if (ev.strAwayTeamBadge && !awayRec.isHalaba && !awayRec.badgeUrl?.includes('thesportsdb')) {
-            awayRec.badgeUrl = String(ev.strAwayTeamBadge).replace('/tiny', '');
+          if (ev.strAwayTeamBadge && !awayRec.isHalaba && !awayRec.badgeUrl?.includes('/api/club-badge')) {
+            awayRec.badgeUrl = toProxiedBadgeUrl(String(ev.strAwayTeamBadge));
           }
         }
       }
@@ -564,7 +595,7 @@ export async function fetchOfficialSportsDbStandings(options?: {
       badgeUrl: isHalaba
         ? existing.badgeUrl
         : item.strBadge
-        ? String(item.strBadge).replace('/tiny', '')
+        ? toProxiedBadgeUrl(String(item.strBadge))
         : existing.badgeUrl,
     });
   });
@@ -581,7 +612,7 @@ export async function fetchOfficialSportsDbStandings(options?: {
   return {
     ok: true,
     liveFetched: true,
-    source: `TheSportsDB Official Season ${season}`,
+    source: `Official EPL Live Feed (${season})`,
     standings: rankedStandings,
   };
 }

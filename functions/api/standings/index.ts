@@ -17,7 +17,7 @@ import {
   toDbBool,
 } from '../../../cf-lib/d1';
 import { requireAdminAuth } from '../../../cf-lib/firebaseAuth';
-import { fetchOfficialSportsDbStandings } from '../../../cf-lib/sportsdb';
+import { fetchOfficialSportsDbStandings, toProxiedBadgeUrl } from '../../../cf-lib/sportsdb';
 
 export const DEFAULT_COMPETITION = 'ETHIOPIAN_PREMIER_LEAGUE';
 export const DEFAULT_SEASON = '2026-2027';
@@ -110,7 +110,8 @@ export function mapStandingRow(row: Record<string, unknown>) {
     : ['D', 'W', 'D'];
 
   const isHalaba = teamId === 'halaba' || fromDbBool(row.is_halaba, false);
-  const badgeUrl = typeof row.badge_url === 'string' && row.badge_url ? row.badge_url : undefined;
+  const rawBadgeUrl = typeof row.badge_url === 'string' && row.badge_url ? row.badge_url : undefined;
+  const badgeUrl = toProxiedBadgeUrl(rawBadgeUrl);
 
   return {
     id: String(row.id || ''),
@@ -527,12 +528,15 @@ export async function readStandingsHistory(
 
   return (res.results || []).map((row) => {
     const parsed = safeJsonParse<unknown[]>(row.standings_json, []);
+    const maskedReason = row.change_reason
+      ? row.change_reason.replace(/sportsdb/gi, 'league')
+      : null;
     return {
       id: row.id,
       competition: row.competition,
       season: row.season,
       changedBy: row.changed_by || null,
-      changeReason: row.change_reason || null,
+      changeReason: maskedReason,
       createdAt: row.created_at,
       teamCount: Array.isArray(parsed) ? parsed.length : 0,
     };

@@ -9,17 +9,17 @@ export const defaultClubTemplates: Record<string, { teamName: string; isHalaba: 
   cbe_sa: {
     teamName: 'Ethiopia Nigd Bank (CBE SA)',
     isHalaba: false,
-    badgeUrl: 'https://r2.thesportsdb.com/images/media/team/badge/fn7am21727368578.png',
+    badgeUrl: '/api/club-badge?b=fn7am21727368578.png',
   },
   defence: {
     teamName: 'Mechal (Defence Force)',
     isHalaba: false,
-    badgeUrl: 'https://r2.thesportsdb.com/images/media/team/badge/5760g91790265354.png',
+    badgeUrl: '/api/club-badge?b=5760g91790265354.png',
   },
   bahirdar: {
     teamName: 'Bahir Dar Kenema',
     isHalaba: false,
-    badgeUrl: 'https://r2.thesportsdb.com/images/media/team/badge/o25wvi1790265058.png',
+    badgeUrl: '/api/club-badge?b=o25wvi1790265058.png',
   },
   halaba: {
     teamName: 'Halaba Ketema (በርበሬዎቹ)',
@@ -29,72 +29,72 @@ export const defaultClubTemplates: Record<string, { teamName: string; isHalaba: 
   fasil: {
     teamName: 'Fasil Kenema',
     isHalaba: false,
-    badgeUrl: 'https://r2.thesportsdb.com/images/media/team/badge/xivgrb1790265423.png',
+    badgeUrl: '/api/club-badge?b=xivgrb1790265423.png',
   },
   insurance: {
     teamName: 'Ethiopian Medhin (Insurance)',
     isHalaba: false,
-    badgeUrl: 'https://r2.thesportsdb.com/images/media/team/badge/oboroa1776295149.png',
+    badgeUrl: '/api/club-badge?b=oboroa1776295149.png',
   },
   adama: {
     teamName: 'Adama Kenema SC',
     isHalaba: false,
-    badgeUrl: 'https://r2.thesportsdb.com/images/media/team/badge/4yijrk1615830040.png',
+    badgeUrl: '/api/club-badge?b=4yijrk1615830040.png',
   },
   shaggar: {
     teamName: 'Shaggar City FC',
     isHalaba: false,
-    badgeUrl: 'https://r2.thesportsdb.com/images/media/team/badge/shaggar_city_epl.png',
+    badgeUrl: '/api/club-badge?b=shaggar_city_epl.png',
   },
   electric: {
     teamName: 'Ethio Electric',
     isHalaba: false,
-    badgeUrl: 'https://r2.thesportsdb.com/images/media/team/badge/nywmq91790265280.png',
+    badgeUrl: '/api/club-badge?b=nywmq91790265280.png',
   },
   bunna: {
     teamName: 'Ethiopian Coffee SC (Bunna)',
     isHalaba: false,
-    badgeUrl: 'https://r2.thesportsdb.com/images/media/team/badge/welkj51790265316.png',
+    badgeUrl: '/api/club-badge?b=welkj51790265316.png',
   },
   welwalo: {
     teamName: 'Welwalo Adigrat Univ.',
     isHalaba: false,
-    badgeUrl: 'https://r2.thesportsdb.com/images/media/team/badge/w2p6k41790265538.png',
+    badgeUrl: '/api/club-badge?b=w2p6k41790265538.png',
   },
   wolaitta: {
     teamName: 'Wolaitta Dicha',
     isHalaba: false,
-    badgeUrl: 'https://r2.thesportsdb.com/images/media/team/badge/25m67g1790265481.png',
+    badgeUrl: '/api/club-badge?b=25m67g1790265481.png',
   },
   negelle: {
     teamName: 'Negele Arsi FC',
     isHalaba: false,
-    badgeUrl: 'https://r2.thesportsdb.com/images/media/team/badge/negele_arsi_fc.png',
+    badgeUrl: '/api/club-badge?b=negele_arsi_fc.png',
   },
   saintgeorge: {
     teamName: 'Saint George SC (Kidus Giorgis)',
     isHalaba: false,
-    badgeUrl: 'https://r2.thesportsdb.com/images/media/team/badge/9d201v1615830018.png',
+    badgeUrl: '/api/club-badge?b=9d201v1615830018.png',
   },
   hawassa: {
     teamName: 'Hawassa Kenema SC',
     isHalaba: false,
-    badgeUrl: 'https://r2.thesportsdb.com/images/media/team/badge/hawassa_city_sc.png',
+    badgeUrl: '/api/club-badge?b=hawassa_city_sc.png',
   },
   hosaena: {
     teamName: 'Hadiya Hossana',
     isHalaba: false,
-    badgeUrl: 'https://r2.thesportsdb.com/images/media/team/badge/9f0ozj1790265391.png',
+    badgeUrl: '/api/club-badge?b=9f0ozj1790265391.png',
   },
   sidama: {
     teamName: 'Sidama Coffee SC',
     isHalaba: false,
-    badgeUrl: 'https://r2.thesportsdb.com/images/media/team/badge/t0057h1615830065.png',
+    badgeUrl: '/api/club-badge?b=45f96b1790265577.png',
   },
   gamochencha: {
     teamName: 'Gamo Chencha',
     isHalaba: false,
-    badgeUrl: 'https://r2.thesportsdb.com/images/media/team/badge/o3yz391790265452.png',
+    badgeUrl: '/api/club-badge?b=o3yz391790265452.png',
   },
 };
 

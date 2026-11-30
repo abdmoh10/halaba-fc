@@ -34,11 +34,15 @@ export class ErrorBoundary extends Component<Props, State> {
         error.message.includes('Loading chunk') ||
         error.name === 'ChunkLoadError')
     ) {
-      const reloadKey = 'halaba_chunk_reload_attempt';
-      const lastAttempt = sessionStorage.getItem(reloadKey);
-      if (!lastAttempt || Date.now() - Number(lastAttempt) > 10000) {
-        sessionStorage.setItem(reloadKey, String(Date.now()));
-        window.location.reload();
+      try {
+        const reloadKey = 'halaba_chunk_reload_attempt';
+        const lastAttempt = sessionStorage.getItem(reloadKey);
+        if (!lastAttempt || Date.now() - Number(lastAttempt) > 10000) {
+          sessionStorage.setItem(reloadKey, String(Date.now()));
+          window.location.reload();
+        }
+      } catch {
+        // Ignore storage errors in restricted webviews
       }
     }
   }
@@ -71,9 +75,6 @@ export class ErrorBoundary extends Component<Props, State> {
               </h2>
               <p className="text-xs text-neutral-400 leading-relaxed">
                 ገጹን በመጫን ላይ ጊዜያዊ ችግር አጋጥሟል። እባክዎ ከታች ያለውን ቁልፍ በመጫን ገጹን ዳግም ያስጀምሩ።
-              </p>
-              <p className="text-xxs text-neutral-500 font-mono">
-                {this.state.errorMessage}
               </p>
             </div>
 

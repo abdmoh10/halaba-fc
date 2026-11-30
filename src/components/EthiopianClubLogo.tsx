@@ -1,37 +1,37 @@
 import React, { useState, useEffect } from 'react';
 import halabaLogoUrl from '../assets/images/halaba-crest-260.webp';
 import { HalabaCrest } from './HalabaCrest';
+import { resolveApiUrl } from '../utils/api';
 
-// Official TheSportsDB API strBadge values for Ethiopian Premier League clubs
-// Directly sourced from TheSportsDB (League ID 4959)
-export const OFFICIAL_SPORTSDB_BADGES: Record<string, string> = {
+// Official Ethiopian Premier League club crest mappings served via same-origin club-badge proxy
+export const OFFICIAL_CLUB_BADGES: Record<string, string> = {
   halaba: halabaLogoUrl,
-  cbe_sa: 'https://r2.thesportsdb.com/images/media/team/badge/fn7am21727368578.png',
-  insurance: 'https://r2.thesportsdb.com/images/media/team/badge/oboroa1776295149.png',
-  medhin: 'https://r2.thesportsdb.com/images/media/team/badge/oboroa1776295149.png',
-  fasil: 'https://r2.thesportsdb.com/images/media/team/badge/xivgrb1790265423.png',
-  adama: 'https://r2.thesportsdb.com/images/media/team/badge/4yijrk1615830040.png',
-  electric: 'https://r2.thesportsdb.com/images/media/team/badge/nywmq91790265280.png',
-  bunna: 'https://r2.thesportsdb.com/images/media/team/badge/welkj51790265316.png',
-  bahirdar: 'https://r2.thesportsdb.com/images/media/team/badge/o25wvi1790265058.png',
-  saintgeorge: 'https://r2.thesportsdb.com/images/media/team/badge/r5orqa1615830067.png',
-  giorgis: 'https://r2.thesportsdb.com/images/media/team/badge/r5orqa1615830067.png',
-  defence: 'https://r2.thesportsdb.com/images/media/team/badge/o1ig4m1760893133.png',
-  mekelakeya: 'https://r2.thesportsdb.com/images/media/team/badge/o1ig4m1760893133.png',
-  welwalo: 'https://r2.thesportsdb.com/images/media/team/badge/x1aihm1727368029.png',
-  wolaitta: 'https://r2.thesportsdb.com/images/media/team/badge/zveh4e1615830076.png',
-  dicha: 'https://r2.thesportsdb.com/images/media/team/badge/zveh4e1615830076.png',
-  hosaena: 'https://r2.thesportsdb.com/images/media/team/badge/9f0ozj1790265391.png',
-  hossana: 'https://r2.thesportsdb.com/images/media/team/badge/9f0ozj1790265391.png',
-  diredawa: 'https://r2.thesportsdb.com/images/media/team/badge/70017i1615830053.png',
-  gamochencha: 'https://r2.thesportsdb.com/images/media/team/badge/o3yz391790265452.png',
-  sidama: 'https://r2.thesportsdb.com/images/media/team/badge/45f96b1790265577.png',
-  hawassa: 'https://r2.thesportsdb.com/images/media/team/badge/hawassa_city_sc.png',
-  shaggar: 'https://r2.thesportsdb.com/images/media/team/badge/shaggar_city_epl.png',
-  negelle: 'https://r2.thesportsdb.com/images/media/team/badge/negele_arsi_fc.png',
+  cbe_sa: '/api/club-badge?b=fn7am21727368578.png',
+  insurance: '/api/club-badge?b=oboroa1776295149.png',
+  medhin: '/api/club-badge?b=oboroa1776295149.png',
+  fasil: '/api/club-badge?b=xivgrb1790265423.png',
+  adama: '/api/club-badge?b=4yijrk1615830040.png',
+  electric: '/api/club-badge?b=nywmq91790265280.png',
+  bunna: '/api/club-badge?b=welkj51790265316.png',
+  bahirdar: '/api/club-badge?b=o25wvi1790265058.png',
+  saintgeorge: '/api/club-badge?b=r5orqa1615830067.png',
+  giorgis: '/api/club-badge?b=r5orqa1615830067.png',
+  defence: '/api/club-badge?b=o1ig4m1760893133.png',
+  mekelakeya: '/api/club-badge?b=o1ig4m1760893133.png',
+  welwalo: '/api/club-badge?b=x1aihm1727368029.png',
+  wolaitta: '/api/club-badge?b=zveh4e1615830076.png',
+  dicha: '/api/club-badge?b=zveh4e1615830076.png',
+  hosaena: '/api/club-badge?b=9f0ozj1790265391.png',
+  hossana: '/api/club-badge?b=9f0ozj1790265391.png',
+  diredawa: '/api/club-badge?b=70017i1615830053.png',
+  gamochencha: '/api/club-badge?b=o3yz391790265452.png',
+  sidama: '/api/club-badge?b=45f96b1790265577.png',
+  hawassa: '/api/club-badge?b=hawassa_city_sc.png',
+  shaggar: '/api/club-badge?b=shaggar_city_epl.png',
+  negelle: '/api/club-badge?b=negele_arsi_fc.png',
 };
 
-// Canonical English search names for TheSportsDB API
+// Canonical English search names for server-side club badge lookup
 const CANONICAL_SEARCH_NAMES: Record<string, string> = {
   halaba: 'Halaba Ketema',
   fasil: 'Fasil Kenema',
@@ -59,14 +59,36 @@ const CANONICAL_SEARCH_NAMES: Record<string, string> = {
   negelle: 'Negelle Arsi',
 };
 
-// Persistent badge storage helper
-const STORAGE_KEY = 'thesportsdb_badges_v2';
+const STORAGE_KEY = 'halaba_club_badges_v3';
+
+function normalizeBadgeSrc(raw?: string | null): string | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  // Convert any legacy upstream badge paths stored in caches/DB to local proxy
+  const marker = '/images/media/team/badge/';
+  const idx = trimmed.indexOf(marker);
+  if (idx !== -1) {
+    const fileName = trimmed
+      .slice(idx + marker.length)
+      .split('?')[0]
+      .replace(/\/tiny$/i, '');
+    if (/^[A-Za-z0-9_-]{1,120}\.(?:png|jpe?g|webp)$/i.test(fileName)) {
+      return resolveApiUrl(`/api/club-badge?b=${encodeURIComponent(fileName)}`);
+    }
+  }
+
+  if (trimmed.startsWith('/api/')) {
+    return resolveApiUrl(trimmed);
+  }
+  return trimmed;
+}
 
 function loadPersistedBadges(): Map<string, string | null> {
   const map = new Map<string, string | null>();
-  // Pre-seed with official verified TheSportsDB badges
-  Object.entries(OFFICIAL_SPORTSDB_BADGES).forEach(([k, v]) => {
-    map.set(k.toLowerCase().trim(), v);
+  Object.entries(OFFICIAL_CLUB_BADGES).forEach(([k, v]) => {
+    map.set(k.toLowerCase().trim(), normalizeBadgeSrc(v));
   });
 
   try {
@@ -75,8 +97,10 @@ function loadPersistedBadges(): Map<string, string | null> {
       if (raw) {
         const parsed = JSON.parse(raw) as Record<string, unknown>;
         Object.entries(parsed).forEach(([k, v]) => {
-          if (typeof v === 'string' || v === null) {
-            map.set(k.toLowerCase().trim(), v as string | null);
+          if (typeof v === 'string') {
+            map.set(k.toLowerCase().trim(), normalizeBadgeSrc(v));
+          } else if (v === null) {
+            map.set(k.toLowerCase().trim(), null);
           }
         });
       }
@@ -100,7 +124,6 @@ function persistBadge(key: string, badge: string | null) {
   }
 }
 
-// In-memory badge cache initialized with pre-seeded & persisted entries
 const badgeCache = loadPersistedBadges();
 
 export interface EthiopianClubLogoProps {
@@ -120,25 +143,21 @@ export const EthiopianClubLogo: React.FC<EthiopianClubLogoProps> = ({
   priority = false,
   className = '',
 }) => {
-  // Normalize lookup key
   const normalizedKey = (teamId || teamName).toLowerCase().trim();
   const isHalaba = normalizedKey.includes('halaba') || teamId === 'halaba';
 
-  // Instant synchronous lookup for zero delay on initial render
   const initialBadge = (): string | null => {
     if (isHalaba) return null;
-    if (badgeUrl) return badgeUrl;
+    if (badgeUrl) return normalizeBadgeSrc(badgeUrl);
     if (badgeCache.has(normalizedKey)) {
       return badgeCache.get(normalizedKey) || null;
     }
-    // Check canonical dictionary
-    if (OFFICIAL_SPORTSDB_BADGES[normalizedKey]) {
-      return OFFICIAL_SPORTSDB_BADGES[normalizedKey];
+    if (OFFICIAL_CLUB_BADGES[normalizedKey]) {
+      return normalizeBadgeSrc(OFFICIAL_CLUB_BADGES[normalizedKey]);
     }
-    // Check partial matches (e.g. 'halaba' in teamId)
-    for (const [key, val] of Object.entries(OFFICIAL_SPORTSDB_BADGES)) {
+    for (const [key, val] of Object.entries(OFFICIAL_CLUB_BADGES)) {
       if (normalizedKey.includes(key)) {
-        return val;
+        return normalizeBadgeSrc(val);
       }
     }
     return null;
@@ -154,59 +173,56 @@ export const EthiopianClubLogo: React.FC<EthiopianClubLogoProps> = ({
     }
 
     if (badgeUrl) {
-      setBadge(badgeUrl);
+      setBadge(normalizeBadgeSrc(badgeUrl));
       setImgError(false);
       return;
     }
 
-    // If already cached or found in official dictionary, use it immediately
     const cached = badgeCache.get(normalizedKey);
     if (cached !== undefined) {
       setBadge(cached);
       return;
     }
 
-    for (const [key, val] of Object.entries(OFFICIAL_SPORTSDB_BADGES)) {
+    for (const [key, val] of Object.entries(OFFICIAL_CLUB_BADGES)) {
       if (normalizedKey.includes(key)) {
-        badgeCache.set(normalizedKey, val);
-        setBadge(val);
+        const normalizedVal = normalizeBadgeSrc(val);
+        badgeCache.set(normalizedKey, normalizedVal);
+        setBadge(normalizedVal);
         return;
       }
     }
 
-    // Direct asynchronous fetch from TheSportsDB API
+    // Server-side club badge lookup via same-origin proxy
     let isMounted = true;
 
     const fetchBadge = async () => {
       try {
         const isNumericId = /^\d+$/.test(teamId);
-        let url: string;
+        let lookupPath: string;
 
         if (isNumericId) {
-          url = `https://www.thesportsdb.com/api/v1/json/123/lookupteam.php?id=${teamId}`;
+          lookupPath = `/api/club-badge?id=${encodeURIComponent(teamId)}`;
         } else {
-          // Resolve canonical English search term to prevent issues with localized/Amharic names
           const canonicalEnglish =
             CANONICAL_SEARCH_NAMES[normalizedKey] ||
             teamName
               .replace(/\(.*?\)/g, '')
               .replace(/\[.*?\]/g, '')
-              .replace(/[^\x00-\x7F]/g, '') // remove non-ascii/ethiopic chars for TheSportsDB search
+              .replace(/[^\x00-\x7F]/g, '')
               .trim();
 
           const searchTerm = canonicalEnglish || teamId || teamName;
-          url = `https://www.thesportsdb.com/api/v1/json/123/searchteams.php?t=${encodeURIComponent(searchTerm)}`;
+          lookupPath = `/api/club-badge?team=${encodeURIComponent(searchTerm)}`;
         }
 
-        const response = await fetch(url);
+        const response = await fetch(resolveApiUrl(lookupPath));
         if (!response.ok) {
           throw new Error(`HTTP ${response.status}`);
         }
 
         const data = await response.json();
-        const teamObj = data?.teams?.[0];
-        const fetchedBadge = teamObj?.strBadge || teamObj?.strTeamBadge || null;
-        const normalizedBadge = fetchedBadge ? fetchedBadge.replace('/tiny', '') : null;
+        const normalizedBadge = normalizeBadgeSrc(data?.badgeUrl || null);
 
         badgeCache.set(normalizedKey, normalizedBadge);
         persistBadge(normalizedKey, normalizedBadge);
@@ -230,12 +246,10 @@ export const EthiopianClubLogo: React.FC<EthiopianClubLogoProps> = ({
     };
   }, [teamId, teamName, badgeUrl, normalizedKey, isHalaba]);
 
-  // If rendering Halaba City FC, directly render the pristine HalabaCrest component
   if (isHalaba) {
     return <HalabaCrest size={size} className={className} />;
   }
 
-  // If badge exists and image has not failed, render standard <img>
   if (badge && !imgError) {
     return (
       <div
@@ -261,7 +275,6 @@ export const EthiopianClubLogo: React.FC<EthiopianClubLogoProps> = ({
     );
   }
 
-  // Clean text fallback with the team name (no local images or design placeholder icons)
   return (
     <div
       style={{ width: size, height: size }}

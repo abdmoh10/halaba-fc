@@ -36,7 +36,7 @@ export const HalabaCrest: React.FC<HalabaCrestProps> = ({
       {!hasError ? (
         <img
           src={HALABA_CREST_URL}
-          alt="HALABA City FC official crest"
+          alt="HALABA City FC (ሀላባ ከተማ እግርኳስ ክለብ) official crest"
           width={size}
           height={size}
           className="w-full h-full object-contain drop-shadow-md transition-opacity duration-200 relative z-10"

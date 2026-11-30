@@ -1,8 +1,8 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { useClub } from '../context/ClubContext';
 import { HalabaCrest } from '../components/HalabaCrest';
 import { EthiopianClubLogo } from '../components/EthiopianClubLogo';
-import { Trophy, Filter, RefreshCw, Lock, AlertTriangle } from 'lucide-react';
+import { Trophy, Filter, RefreshCw, Lock } from 'lucide-react';
 import { getLocalizedTeamName, getFormBadgeLocalized } from '../utils/localization';
 import { formatTeamName } from '../utils/formatTeamName';
 
@@ -14,20 +14,17 @@ export const StandingsPage: React.FC = () => {
     standingsCompetition,
     standingsSeason,
     standingsMode,
-    standingsError,
     setStandingsScope,
     isSyncing,
     syncNow,
     isOnline,
   } = useClub();
-  const [syncNotice, setSyncNotice] = useState<string | null>(null);
 
   const handleManualSync = async () => {
-    setSyncNotice(null);
     try {
       await syncNow(true);
-    } catch (err: any) {
-      setSyncNotice(err?.message || 'Could not synchronize standings.');
+    } catch {
+      // Silently keep displaying cached standings without showing errors to users
     }
   };
 
@@ -56,7 +53,7 @@ export const StandingsPage: React.FC = () => {
               ) : (
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-950/80 border border-emerald-800/80 text-emerald-400 text-xxs font-bold">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                  {language === 'am' ? 'የቀጥታ ግንኙነት ነቅቷል • D1 & TheSportsDB' : 'Live Connected • D1 & TheSportsDB'}
+                  {language === 'am' ? 'የቀጥታ ግንኙነት ነቅቷል • ይፋዊ የሊግ መረጃ' : 'Live Connected • Official League Feed'}
                 </span>
               )}
               {standingsMode === 'manual' ? (
@@ -73,15 +70,15 @@ export const StandingsPage: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 self-start md:self-auto">
-            {/* Live SportsDB Sync Button */}
+            {/* Live League Sync Button */}
             <button
               onClick={handleManualSync}
               disabled={isSyncing}
               className="flex items-center gap-2 px-3.5 py-2 rounded-xl btn-secondary-amber font-sports font-bold text-xs uppercase tracking-wider shadow-md transition-all active:scale-95 disabled:opacity-50"
-              title="Sync directly with TheSportsDB official data"
+              title="Sync with official Ethiopian Premier League data"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-              <span>{isSyncing ? t.syncingStatus : t.syncTheSportsDb}</span>
+              <span>{isSyncing ? t.syncingStatus : t.syncOfficialLeague}</span>
             </button>
 
             {/* Competition Selector */}
@@ -90,7 +87,6 @@ export const StandingsPage: React.FC = () => {
               <select
                 value={standingsCompetition}
                 onChange={(e) => {
-                  setSyncNotice(null);
                   void setStandingsScope(e.target.value, standingsSeason);
                 }}
                 className="bg-transparent text-neutral-200 text-xs sm:text-sm font-semibold rounded-lg px-2 py-1.5 focus:outline-none"
@@ -105,7 +101,6 @@ export const StandingsPage: React.FC = () => {
               <select
                 value={standingsSeason}
                 onChange={(e) => {
-                  setSyncNotice(null);
                   void setStandingsScope(standingsCompetition, e.target.value);
                 }}
                 className="bg-neutral-900 text-neutral-300 text-xs font-mono font-semibold rounded-lg px-2 py-1.5 border border-neutral-800 focus:outline-none"
@@ -118,13 +113,6 @@ export const StandingsPage: React.FC = () => {
             </div>
           </div>
         </div>
-
-        {(syncNotice || standingsError) && (
-          <div className="mt-4 p-3 rounded-xl bg-amber-950/70 border border-amber-700/60 text-amber-200 text-xs flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
-            <span>{syncNotice || standingsError}</span>
-          </div>
-        )}
 
         {/* Verified League Status Summary Card */}
         {halabaStanding && (
