@@ -1226,10 +1226,10 @@ async function startServer() {
           id: 'm-epl-rd8',
           competition: 'ETHIOPIAN_PREMIER_LEAGUE',
           competitionName: 'Ethiopian Premier League',
-          date: '2026-12-05',
-          kickoffTime: '15:00',
+          date: '2026-12-06',
+          kickoffTime: '15:30',
           venue: 'Addis Ababa Stadium',
-          homeTeam: { id: 'insurance', name: 'Ethiopian Medhin (Insurance)', isHalaba: false },
+          homeTeam: { id: 'saintgeorge', name: 'Saint George SC', isHalaba: false },
           awayTeam: { id: 'halaba', name: 'Halaba Ketema', isHalaba: true },
           status: 'UPCOMING',
           round: 'Round 8',
@@ -1253,7 +1253,7 @@ async function startServer() {
           date: '2026-12-19',
           kickoffTime: '15:00',
           venue: 'Addis Ababa Stadium',
-          homeTeam: { id: 'saintgeorge', name: 'Saint George SC', isHalaba: false },
+          homeTeam: { id: 'insurance', name: 'Ethiopian Medhin (Insurance)', isHalaba: false },
           awayTeam: { id: 'halaba', name: 'Halaba Ketema', isHalaba: true },
           status: 'UPCOMING',
           round: 'Round 10',
@@ -1347,31 +1347,31 @@ async function startServer() {
       const fixturesMap = new Map<string, any>();
       baselineHalabaMatches.forEach((m) => fixturesMap.set(m.id, { ...m }));
 
-      // Fetch live data safely from upstream feed on the server
+      // Fetch live data safely from upstream feed on the server without triggering rate limits
+      let liveFixturesFetched = false;
       try {
-        const [pastLeagueRes, nextRes, lastRes, round7Res, round8Res] = await Promise.allSettled([
-          fetch('https://www.thesportsdb.com/api/v1/json/123/eventspastleague.php?id=4959').then(parseSafeJson),
+        const [nextRes, lastRes] = await Promise.allSettled([
           fetch('https://www.thesportsdb.com/api/v1/json/123/eventsnext.php?id=' + HALABA_UPSTREAM_ID).then(parseSafeJson),
           fetch('https://www.thesportsdb.com/api/v1/json/123/eventslast.php?id=' + HALABA_UPSTREAM_ID).then(parseSafeJson),
-          fetch('https://www.thesportsdb.com/api/v1/json/123/eventsround.php?id=4959&r=7&s=2026-2027').then(parseSafeJson),
-          fetch('https://www.thesportsdb.com/api/v1/json/123/eventsround.php?id=4959&r=8&s=2026-2027').then(parseSafeJson),
         ]);
 
         const rawEvents: any[] = [];
-        if (pastLeagueRes.status === 'fulfilled' && Array.isArray(pastLeagueRes.value?.events)) {
-          rawEvents.push(...pastLeagueRes.value.events);
-        }
-        if (nextRes.status === 'fulfilled' && Array.isArray(nextRes.value?.events)) {
+        const hasNextEvents =
+          nextRes.status === 'fulfilled' && Array.isArray(nextRes.value?.events) && nextRes.value.events.length > 0;
+        if (hasNextEvents) {
           rawEvents.push(...nextRes.value.events);
         }
         if (lastRes.status === 'fulfilled' && Array.isArray(lastRes.value?.results)) {
           rawEvents.push(...lastRes.value.results);
         }
-        if (round7Res.status === 'fulfilled' && Array.isArray(round7Res.value?.events)) {
-          rawEvents.push(...round7Res.value.events);
-        }
-        if (round8Res.status === 'fulfilled' && Array.isArray(round8Res.value?.events)) {
-          rawEvents.push(...round8Res.value.events);
+
+        if (!hasNextEvents) {
+          const round8Res = await fetch(
+            'https://www.thesportsdb.com/api/v1/json/123/eventsround.php?id=4959&r=8&s=2026-2027'
+          ).then(parseSafeJson);
+          if (Array.isArray(round8Res?.events)) {
+            rawEvents.push(...round8Res.events);
+          }
         }
 
         const uniqueEventsMap = new Map<string, any>();
@@ -1396,6 +1396,10 @@ async function startServer() {
             evName.includes('halaba')
           );
         });
+
+        if (halabaEvents.length > 0) {
+          liveFixturesFetched = true;
+        }
 
         // Merge live data into Halaba fixtures
         halabaEvents.forEach((e) => {
@@ -1441,6 +1445,19 @@ async function startServer() {
         console.warn('[League Fixtures Fetch Notice]:', err?.message || err);
       }
 
+      // Preserve previously cached live fixtures if upstream returned empty/rate-limited
+      if (!liveFixturesFetched && cachedHalabaFixtures && cachedHalabaFixtures.length > 0) {
+        return res.json({
+          success: true,
+          liveFetched: false,
+          source: 'Official League Feed (Cached)',
+          season: '2026-2027',
+          league: 'Ethiopian Premier League',
+          count: cachedHalabaFixtures.length,
+          fixtures: cachedHalabaFixtures,
+        });
+      }
+
       // Convert map to array and strictly filter for Halaba matches only
       const allHalabaFixtures = Array.from(fixturesMap.values()).filter(
         (m: any) =>
@@ -1455,13 +1472,16 @@ async function startServer() {
       // Sort by date chronologically
       allHalabaFixtures.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
 
-      // Update in-memory cache
-      cachedHalabaFixtures = allHalabaFixtures;
-      lastFixturesSyncTime = Date.now();
+      // Update in-memory cache only when live data succeeded or cache was empty
+      if (liveFixturesFetched || !cachedHalabaFixtures || cachedHalabaFixtures.length === 0) {
+        cachedHalabaFixtures = allHalabaFixtures;
+        lastFixturesSyncTime = Date.now();
+      }
 
       return res.json({
         success: true,
-        source: 'Official League Live Feed',
+        liveFetched: liveFixturesFetched,
+        source: liveFixturesFetched ? 'Official League Live Feed' : 'Official League Baseline',
         season: '2026-2027',
         league: 'Ethiopian Premier League',
         count: allHalabaFixtures.length,

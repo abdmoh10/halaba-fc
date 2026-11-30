@@ -443,7 +443,7 @@ export function normalizeStandingsScopeRows(
 const STORAGE_KEYS = {
   LANG: 'halaba_lang',
   CLUB: 'halaba_club_info_epl_26_27',
-  MATCHES: 'halaba_matches_epl_2026_27_v20',
+  MATCHES: 'halaba_matches_epl_2026_27_v21',
   STANDINGS: 'halaba_official_epl_standings_v28_all18_rd7',
   NEWS: 'halaba_news_epl_2026_27',
   PLAYERS: 'halaba_players',
@@ -874,6 +874,8 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const matchesRef = useRef<Match[]>(matches);
   matchesRef.current = matches;
   const d1MatchesPromiseRef = useRef<Promise<Match[] | null> | null>(null);
+  const d1MatchesRef = useRef<Match[] | null>(null);
+  const latestLiveFixturesRef = useRef<Match[] | null>(null);
 
   // Load matches from Cloudflare D1 API (authoritative source of truth)
   const loadMatchesFromD1 = useCallback(async (): Promise<Match[] | null> => {
@@ -933,13 +935,19 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
     liveMatches.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
 
     if (liveMatches.length > 0) {
-      matchesRef.current = liveMatches;
-      setMatches(liveMatches);
-      try {
-        localStorage.setItem(STORAGE_KEYS.MATCHES, JSON.stringify(liveMatches));
-      } catch (e) {
-        console.warn('LocalStorage error caching matches:', e);
+      d1MatchesRef.current = liveMatches;
+      const mergedD1 =
+        latestLiveFixturesRef.current && latestLiveFixturesRef.current.length > 0
+          ? mergeMatchesPreservingCustom(liveMatches, latestLiveFixturesRef.current).merged
+          : liveMatches;
+
+      // Avoid intermediate stale-D1 flicker while syncNow is concurrently fetching /api/fixtures/live
+      if (!inFlightSyncRef.current) {
+        matchesRef.current = mergedD1;
+        setMatches(mergedD1);
+        safeWriteStorage(STORAGE_KEYS.MATCHES, JSON.stringify(mergedD1));
       }
+      return mergedD1;
     }
     return liveMatches;
   }, []);
@@ -2878,6 +2886,7 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       // 2. Synchronize official Halaba City FC fixtures without overwriting custom D1 matches
+      let appliedLiveFixtures = false;
       try {
         const fixturesRes = await apiFetchJson<{ success: boolean; fixtures?: Match[] }>(
           '/api/fixtures/live'
@@ -2890,17 +2899,19 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
         ) {
           const halabaOnly: Match[] = fixturesRes.data.fixtures.filter(isHalabaMatch);
           if (halabaOnly.length > 0) {
+            latestLiveFixturesRef.current = halabaOnly;
+            const baseList =
+              d1MatchesRef.current && d1MatchesRef.current.length > 0
+                ? d1MatchesRef.current
+                : matchesRef.current;
             const { merged, toSync } = mergeMatchesPreservingCustom(
-              matchesRef.current,
+              baseList,
               halabaOnly
             );
             matchesRef.current = merged;
             setMatches(merged);
-            try {
-              localStorage.setItem(STORAGE_KEYS.MATCHES, JSON.stringify(merged));
-            } catch (e) {
-              console.warn('LocalStorage error caching matches:', e);
-            }
+            appliedLiveFixtures = true;
+            safeWriteStorage(STORAGE_KEYS.MATCHES, JSON.stringify(merged));
             if (isAdminLoggedIn && toSync.length > 0) {
               const bulkRes = await adminApiFetchJson('/api/matches', {
                 method: 'POST',
@@ -2914,6 +2925,17 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       } catch (fErr) {
         console.warn('League fixtures sync notice:', fErr);
+      }
+
+      // If /api/fixtures/live returned no update (e.g. offline/fallback), ensure loaded D1 matches are committed
+      if (!appliedLiveFixtures && d1MatchesRef.current && d1MatchesRef.current.length > 0) {
+        const fallbackMerged =
+          latestLiveFixturesRef.current && latestLiveFixturesRef.current.length > 0
+            ? mergeMatchesPreservingCustom(d1MatchesRef.current, latestLiveFixturesRef.current).merged
+            : d1MatchesRef.current;
+        matchesRef.current = fallbackMerged;
+        setMatches(fallbackMerged);
+        safeWriteStorage(STORAGE_KEYS.MATCHES, JSON.stringify(fallbackMerged));
       }
 
       setLastSyncTime(new Date());

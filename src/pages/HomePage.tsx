@@ -68,10 +68,15 @@ export const HomePage: React.FC<HomePageProps> = ({
     );
 
   // Find next upcoming fixture of Halaba City FC (prefer LIVE or UPCOMING >= yesterday, sorted ascending)
+  const getMatchSortMs = (m: { date?: string; kickoffTime?: string }): number => {
+    const time = m.kickoffTime ? `${m.kickoffTime.slice(0, 5)}:00` : '15:00:00';
+    const ms = new Date(`${m.date || ''}T${time}`).getTime();
+    return Number.isNaN(ms) ? new Date(m.date || 0).getTime() : ms;
+  };
   const yesterdayCutoffMs = Date.now() - 24 * 60 * 60 * 1000;
   const allOpenHalabaMatches = matches
     .filter((m) => (m.status === 'UPCOMING' || m.status === 'LIVE') && isHalabaMatch(m))
-    .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+    .sort((a, b) => getMatchSortMs(a) - getMatchSortMs(b));
 
   const currentOrFutureOpenMatches = allOpenHalabaMatches.filter((m) => {
     if (m.status === 'LIVE') return true;

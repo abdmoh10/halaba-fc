@@ -4,7 +4,7 @@ import { db } from '../firebase';
 import { collection, getDocs, onSnapshot } from 'firebase/firestore';
 import { resolveApiUrl } from '../utils/api';
 
-const FIXTURES_CACHE_KEY = 'halaba_matches_epl_2026_27_v18';
+const FIXTURES_CACHE_KEY = 'halaba_matches_epl_2026_27_v21';
 
 export interface UseFixturesResult {
   fixtures: Match[];
