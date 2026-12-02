@@ -14,8 +14,12 @@ import {
   sanitizeHttpUrl,
 } from '../../../cf-lib/d1';
 import { requireAdminAuth } from '../../../cf-lib/firebaseAuth';
+import { enforceApiRateLimit } from '../../../cf-lib/rateLimit';
+import { invalidateEdgeCachePaths, withPublicEdgeCache } from '../../../cf-lib/cache';
 
 const CLUB_SETTINGS_ID = 'club';
+const CLUB_SETTINGS_CACHE_CONTROL =
+  'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400';
 
 interface ClubSettingsRow {
   id: string;
@@ -98,46 +102,62 @@ export async function onRequestOptions(context: PagesContext) {
 }
 
 export async function onRequestGet(context: PagesContext) {
-  const headers = getPublicCorsHeaders('public, max-age=120, s-maxage=300, stale-while-revalidate=600');
   const db = ensureDb(context.env);
   if (!db) {
     return errorResponse('D1 database binding is unavailable.', 503, getPublicCorsHeaders('no-store'));
   }
 
-  try {
-    const row = await db
-      .prepare(
-        `SELECT id, name, short_name, nickname_json, founded,
-                stadium_json, colors_json, contact_json, socials_json, updated_at
-         FROM club_settings
-         WHERE id = ?
-         LIMIT 1`
-      )
-      .bind(CLUB_SETTINGS_ID)
-      .first<ClubSettingsRow>();
+  const url = new URL(context.request.url);
+  const bypassCache = url.searchParams.get('refresh') === '1';
 
-    const clubInfo = row ? mapSettingsRow(row) : null;
+  const { response } = await withPublicEdgeCache(
+    {
+      request: context.request,
+      cacheControl: CLUB_SETTINGS_CACHE_CONTROL,
+      bypassCache,
+    },
+    async () => {
+      try {
+        const row = await db
+          .prepare(
+            `SELECT id, name, short_name, nickname_json, founded,
+                    stadium_json, colors_json, contact_json, socials_json, updated_at
+             FROM club_settings
+             WHERE id = ?
+             LIMIT 1`
+          )
+          .bind(CLUB_SETTINGS_ID)
+          .first<ClubSettingsRow>();
 
-    return jsonResponse(
-      {
-        success: true,
-        configured: true,
-        source: 'cloudflare-d1',
-        clubInfo,
-      },
-      200,
-      headers
-    );
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Failed to load club settings from D1.';
-    return errorResponse(message, 500, getPublicCorsHeaders('no-store'));
-  }
+        const clubInfo = row ? mapSettingsRow(row) : null;
+
+        return jsonResponse(
+          {
+            success: true,
+            configured: true,
+            source: 'cloudflare-d1',
+            clubInfo,
+          },
+          200,
+          getPublicCorsHeaders(CLUB_SETTINGS_CACHE_CONTROL)
+        );
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : 'Failed to load club settings from D1.';
+        return errorResponse(message, 500, getPublicCorsHeaders('no-store'));
+      }
+    }
+  );
+
+  return response;
 }
 
 async function handleSave(context: PagesContext) {
   const headers = getAuthenticatedCorsHeaders(context.request, context.env);
   const authResult = await requireAdminAuth(context.request, context.env);
   if (!authResult.ok) return authResult.response;
+
+  const rateLimited = enforceApiRateLimit(context.request, 'club-settings-write', 60, 60_000, headers);
+  if (rateLimited) return rateLimited;
 
   const db = ensureDb(context.env);
   if (!db) {
@@ -146,7 +166,7 @@ async function handleSave(context: PagesContext) {
 
   const parsed = await parseRequestJson<Record<string, unknown>>(context.request);
   if (!parsed.ok) {
-    return errorResponse(parsed.error, 400, headers);
+    return errorResponse(parsed.error, parsed.status, headers);
   }
 
   try {
@@ -213,10 +233,16 @@ async function handleSave(context: PagesContext) {
       .bind(CLUB_SETTINGS_ID)
       .first<ClubSettingsRow>();
 
+    await invalidateEdgeCachePaths(context.request.url, [
+      '/api/club-settings',
+      '/api/static-data.json',
+    ]);
+
     return jsonResponse(
       {
         success: true,
         configured: true,
+        cacheInvalidated: true,
         clubInfo: updated ? mapSettingsRow(updated) : null,
       },
       200,

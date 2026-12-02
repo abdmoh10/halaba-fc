@@ -37,7 +37,10 @@ export interface PagesContext<TParams extends Record<string, string> = Record<st
 
 const DEFAULT_PUBLIC_CACHE = 'public, max-age=60, s-maxage=120, stale-while-revalidate=300';
 
+const MAX_JSON_BODY_BYTES = 2 * 1024 * 1024;
+
 const ALLOWED_ORIGIN_PATTERNS: RegExp[] = [
+  /^https:\/\/(www\.)?halabacitysc\.com$/i,
   /^https:\/\/([a-z0-9-]+\.)?halaba-fc\.pages\.dev$/i,
   /^https:\/\/halaba-fc\.pages\.dev$/i,
   /^https:\/\/abdmalik0\.github\.io$/i,
@@ -83,6 +86,8 @@ export function getPublicCorsHeaders(cacheControl = DEFAULT_PUBLIC_CACHE): Recor
     'Access-Control-Allow-Methods': 'GET, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type',
     'Cache-Control': cacheControl,
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'strict-origin-when-cross-origin',
   };
 }
 
@@ -96,6 +101,8 @@ export function getAuthenticatedCorsHeaders(
     'Access-Control-Allow-Methods': methods,
     'Access-Control-Allow-Headers': 'Content-Type, Authorization',
     'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'strict-origin-when-cross-origin',
     Vary: 'Origin',
   };
 
@@ -148,27 +155,54 @@ export function errorResponse(
   );
 }
 
+export class ValidationError extends Error {
+  status = 400;
+  constructor(message: string) {
+    super(message);
+    this.name = 'ValidationError';
+  }
+}
+
+export function isValidationError(err: unknown): err is ValidationError {
+  return err instanceof ValidationError || (err instanceof Error && err.name === 'ValidationError');
+}
+
 export interface ParsedRequestJson<T = Record<string, unknown>> {
   ok: boolean;
   data?: T;
   error?: string;
+  status?: number;
 }
 
 export async function parseRequestJson<T = Record<string, unknown>>(
-  request: Request
+  request: Request,
+  maxBytes = MAX_JSON_BODY_BYTES
 ): Promise<ParsedRequestJson<T>> {
   try {
+    const contentLengthHeader = request.headers.get('Content-Length');
+    if (contentLengthHeader) {
+      const declaredBytes = Number(contentLengthHeader);
+      if (Number.isFinite(declaredBytes) && declaredBytes > maxBytes) {
+        return { ok: false, status: 413, error: 'Request body exceeds maximum allowed size limit.' };
+      }
+    }
+
     const text = await request.text();
     if (!text || !text.trim()) {
-      return { ok: false, error: 'Request body is required.' };
+      return { ok: false, status: 400, error: 'Request body is required.' };
     }
+    const byteLength = new TextEncoder().encode(text).length;
+    if (byteLength > maxBytes) {
+      return { ok: false, status: 413, error: 'Request body exceeds maximum allowed size limit.' };
+    }
+
     const parsed = JSON.parse(text);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return { ok: false, error: 'Request body must be a JSON object.' };
+      return { ok: false, status: 400, error: 'Request body must be a JSON object.' };
     }
     return { ok: true, data: parsed as T };
   } catch {
-    return { ok: false, error: 'Invalid JSON request body.' };
+    return { ok: false, status: 400, error: 'Invalid JSON request body.' };
   }
 }
 

@@ -74,7 +74,7 @@ export function useFixtures(): UseFixturesResult {
 
     // 1. First priority: Fetch live synced data from backend live fixtures endpoint
     try {
-      const res = await fetch(resolveApiUrl('/api/fixtures/live'), { cache: 'no-cache' });
+      const res = await fetch(resolveApiUrl('/api/fixtures/live'), { cache: 'default' });
       if (res.ok) {
         const json = await res.json();
         if (json.success && Array.isArray(json.fixtures) && json.fixtures.length > 0) {
@@ -168,7 +168,7 @@ export function useFixtures(): UseFixturesResult {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       if (typeof navigator !== 'undefined' && !navigator.onLine) return;
       const now = Date.now();
-      if (now - lastResumeFetchMs < 15000) return;
+      if (now - lastResumeFetchMs < 90000) return;
       lastResumeFetchMs = now;
       fetchFreshData();
     };

@@ -12,16 +12,18 @@ import {
   parseRequestJson,
 } from '../../../cf-lib/d1';
 import { requireAdminAuth } from '../../../cf-lib/firebaseAuth';
-import { MatchRow, mapMatchRow } from './index';
+import { enforceApiRateLimit } from '../../../cf-lib/rateLimit';
+import { invalidateEdgeCachePaths, withPublicEdgeCache } from '../../../cf-lib/cache';
+import { MatchRow, mapMatchRow, sanitizeMatchTeamPayload } from './index';
 
 const VALID_STATUSES = new Set(['UPCOMING', 'LIVE', 'FINISHED', 'POSTPONED']);
+const MATCH_ITEM_CACHE_CONTROL = 'public, max-age=60, s-maxage=120, stale-while-revalidate=300';
 
 export async function onRequestOptions(context: PagesContext<{ id: string }>) {
   return handleOptionsRequest(context.request, context.env, true);
 }
 
 export async function onRequestGet(context: PagesContext<{ id: string }>) {
-  const headers = getPublicCorsHeaders();
   const id = context.params?.id;
   if (!isValidId(id)) {
     return errorResponse('Invalid match ID.', 400, getPublicCorsHeaders('no-store'));
@@ -32,33 +34,54 @@ export async function onRequestGet(context: PagesContext<{ id: string }>) {
     return errorResponse('D1 database binding is unavailable.', 503, getPublicCorsHeaders('no-store'));
   }
 
-  try {
-    const row = await db
-      .prepare(
-        `SELECT id, competition, competition_name, match_date, kickoff_time, venue,
-                home_team_json, away_team_json, status, score_json, halftime_score_json,
-                round, attendance, referee, live_minute, live_period,
-                live_events_json, scorers_json, summary, created_at, updated_at
-         FROM matches WHERE id = ? LIMIT 1`
-      )
-      .bind(id)
-      .first<MatchRow>();
+  const url = new URL(context.request.url);
+  const bypassCache = url.searchParams.get('refresh') === '1';
 
-    if (!row) {
-      return errorResponse('Match not found.', 404, getPublicCorsHeaders('no-store'));
+  const { response } = await withPublicEdgeCache(
+    {
+      request: context.request,
+      cacheControl: MATCH_ITEM_CACHE_CONTROL,
+      bypassCache,
+    },
+    async () => {
+      try {
+        const row = await db
+          .prepare(
+            `SELECT id, competition, competition_name, match_date, kickoff_time, venue,
+                    home_team_json, away_team_json, status, score_json, halftime_score_json,
+                    round, attendance, referee, live_minute, live_period,
+                    live_events_json, scorers_json, summary, created_at, updated_at
+             FROM matches WHERE id = ? LIMIT 1`
+          )
+          .bind(id)
+          .first<MatchRow>();
+
+        if (!row) {
+          return errorResponse('Match not found.', 404, getPublicCorsHeaders('no-store'));
+        }
+
+        return jsonResponse(
+          { success: true, match: mapMatchRow(row) },
+          200,
+          getPublicCorsHeaders(MATCH_ITEM_CACHE_CONTROL)
+        );
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : 'Failed to fetch match.';
+        return errorResponse(message, 500, getPublicCorsHeaders('no-store'));
+      }
     }
+  );
 
-    return jsonResponse({ success: true, match: mapMatchRow(row) }, 200, headers);
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Failed to fetch match.';
-    return errorResponse(message, 500, getPublicCorsHeaders('no-store'));
-  }
+  return response;
 }
 
 async function handleUpdate(context: PagesContext<{ id: string }>) {
   const headers = getAuthenticatedCorsHeaders(context.request, context.env);
   const authResult = await requireAdminAuth(context.request, context.env);
   if (!authResult.ok) return authResult.response;
+
+  const rateLimited = enforceApiRateLimit(context.request, 'matches-write', 60, 60_000, headers);
+  if (rateLimited) return rateLimited;
 
   const id = context.params?.id;
   if (!isValidId(id)) {
@@ -72,7 +95,7 @@ async function handleUpdate(context: PagesContext<{ id: string }>) {
 
   const parsed = await parseRequestJson<Record<string, unknown>>(context.request);
   if (!parsed.ok) {
-    return errorResponse(parsed.error, 400, headers);
+    return errorResponse(parsed.error, parsed.status, headers);
   }
   const updates = parsed.data;
 
@@ -117,14 +140,23 @@ async function handleUpdate(context: PagesContext<{ id: string }>) {
         ? cleanString(updates.venue, 256) || existing.venue
         : existing.venue;
 
-    const homeTeamJson =
-      updates.homeTeam && typeof updates.homeTeam === 'object' && !Array.isArray(updates.homeTeam)
-        ? JSON.stringify(updates.homeTeam)
-        : existing.home_team_json;
-    const awayTeamJson =
-      updates.awayTeam && typeof updates.awayTeam === 'object' && !Array.isArray(updates.awayTeam)
-        ? JSON.stringify(updates.awayTeam)
-        : existing.away_team_json;
+    let homeTeamJson = existing.home_team_json;
+    if (updates.homeTeam !== undefined) {
+      const sanitizedHome = sanitizeMatchTeamPayload(updates.homeTeam, 'homeTeam');
+      if (!sanitizedHome.ok) {
+        return errorResponse(sanitizedHome.error, 400, headers);
+      }
+      homeTeamJson = JSON.stringify(sanitizedHome.team);
+    }
+
+    let awayTeamJson = existing.away_team_json;
+    if (updates.awayTeam !== undefined) {
+      const sanitizedAway = sanitizeMatchTeamPayload(updates.awayTeam, 'awayTeam');
+      if (!sanitizedAway.ok) {
+        return errorResponse(sanitizedAway.error, 400, headers);
+      }
+      awayTeamJson = JSON.stringify(sanitizedAway.team);
+    }
     const scoreJson =
       updates.score === null
         ? null
@@ -226,8 +258,13 @@ async function handleUpdate(context: PagesContext<{ id: string }>) {
       .bind(id)
       .first<MatchRow>();
 
+    await invalidateEdgeCachePaths(context.request.url, [
+      '/api/matches',
+      `/api/matches/${encodeURIComponent(id)}`,
+    ]);
+
     return jsonResponse(
-      { success: true, match: updatedRow ? mapMatchRow(updatedRow) : null },
+      { success: true, cacheInvalidated: true, match: updatedRow ? mapMatchRow(updatedRow) : null },
       200,
       headers
     );
@@ -250,6 +287,9 @@ export async function onRequestDelete(context: PagesContext<{ id: string }>) {
   const authResult = await requireAdminAuth(context.request, context.env);
   if (!authResult.ok) return authResult.response;
 
+  const rateLimited = enforceApiRateLimit(context.request, 'matches-write', 60, 60_000, headers);
+  if (rateLimited) return rateLimited;
+
   const id = context.params?.id;
   if (!isValidId(id)) {
     return errorResponse('Invalid match ID.', 400, headers);
@@ -262,7 +302,11 @@ export async function onRequestDelete(context: PagesContext<{ id: string }>) {
 
   try {
     await db.prepare('DELETE FROM matches WHERE id = ?').bind(id).run();
-    return jsonResponse({ success: true, deletedId: id }, 200, headers);
+    await invalidateEdgeCachePaths(context.request.url, [
+      '/api/matches',
+      `/api/matches/${encodeURIComponent(id)}`,
+    ]);
+    return jsonResponse({ success: true, cacheInvalidated: true, deletedId: id }, 200, headers);
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Failed to delete match.';
     return errorResponse(message, 500, headers);

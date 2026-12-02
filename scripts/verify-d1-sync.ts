@@ -675,7 +675,12 @@ async function run() {
         assert.equal(db.getStandingRow('halaba')?.points, 16);
         assert.equal(db.getSettingsRow()?.update_mode ?? 'automatic', 'automatic');
 
-        // Conversely: if manual edit commits first while refresh is preparing its batch, refresh aborts (409)
+        // Conversely: if manual edit commits first while refresh is preparing its batch (with new upstream data), refresh aborts (409)
+        sportsDbHandler = async () =>
+          new Response(JSON.stringify(buildSportsDbTable(20, 8)), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
         const histBefore = db.countHistory();
         db.queueBeforeNextBatch(async () => {
           const m = await standingPut(

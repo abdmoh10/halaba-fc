@@ -10,19 +10,22 @@ import {
   jsonResponse,
   nowIso,
   parseRequestJson,
+  sanitizeImageUrl,
   toDbBool,
 } from '../../../cf-lib/d1';
 import { requireAdminAuth } from '../../../cf-lib/firebaseAuth';
+import { enforceApiRateLimit } from '../../../cf-lib/rateLimit';
+import { invalidateEdgeCachePaths, withPublicEdgeCache } from '../../../cf-lib/cache';
 import { PlayerRow, mapPlayerRow } from './index';
 
 const VALID_POSITIONS = new Set(['Goalkeeper', 'Defender', 'Midfielder', 'Forward']);
+const PLAYER_ITEM_CACHE_CONTROL = 'public, max-age=180, s-maxage=1800, stale-while-revalidate=3600';
 
 export async function onRequestOptions(context: PagesContext<{ id: string }>) {
   return handleOptionsRequest(context.request, context.env, true);
 }
 
 export async function onRequestGet(context: PagesContext<{ id: string }>) {
-  const headers = getPublicCorsHeaders();
   const id = context.params?.id;
   if (!isValidId(id)) {
     return errorResponse('Invalid player ID.', 400, getPublicCorsHeaders('no-store'));
@@ -33,31 +36,52 @@ export async function onRequestGet(context: PagesContext<{ id: string }>) {
     return errorResponse('D1 database binding is unavailable.', 503, getPublicCorsHeaders('no-store'));
   }
 
-  try {
-    const row = await db
-      .prepare(
-        `SELECT id, number, name, position, nationality, birth_year, appearances, goals,
-                is_captain, image, assists, clean_sheets, photo_url, created_at, updated_at
-         FROM players WHERE id = ? LIMIT 1`
-      )
-      .bind(id)
-      .first<PlayerRow>();
+  const url = new URL(context.request.url);
+  const bypassCache = url.searchParams.get('refresh') === '1';
 
-    if (!row) {
-      return errorResponse('Player not found.', 404, getPublicCorsHeaders('no-store'));
+  const { response } = await withPublicEdgeCache(
+    {
+      request: context.request,
+      cacheControl: PLAYER_ITEM_CACHE_CONTROL,
+      bypassCache,
+    },
+    async () => {
+      try {
+        const row = await db
+          .prepare(
+            `SELECT id, number, name, position, nationality, birth_year, appearances, goals,
+                    is_captain, image, assists, clean_sheets, photo_url, created_at, updated_at
+             FROM players WHERE id = ? LIMIT 1`
+          )
+          .bind(id)
+          .first<PlayerRow>();
+
+        if (!row) {
+          return errorResponse('Player not found.', 404, getPublicCorsHeaders('no-store'));
+        }
+
+        return jsonResponse(
+          { success: true, player: mapPlayerRow(row) },
+          200,
+          getPublicCorsHeaders(PLAYER_ITEM_CACHE_CONTROL)
+        );
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : 'Failed to fetch player.';
+        return errorResponse(message, 500, getPublicCorsHeaders('no-store'));
+      }
     }
+  );
 
-    return jsonResponse({ success: true, player: mapPlayerRow(row) }, 200, headers);
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Failed to fetch player.';
-    return errorResponse(message, 500, getPublicCorsHeaders('no-store'));
-  }
+  return response;
 }
 
 async function handleUpdate(context: PagesContext<{ id: string }>) {
   const headers = getAuthenticatedCorsHeaders(context.request, context.env);
   const authResult = await requireAdminAuth(context.request, context.env);
   if (!authResult.ok) return authResult.response;
+
+  const rateLimited = enforceApiRateLimit(context.request, 'players-write', 60, 60_000, headers);
+  if (rateLimited) return rateLimited;
 
   const id = context.params?.id;
   if (!isValidId(id)) {
@@ -71,7 +95,7 @@ async function handleUpdate(context: PagesContext<{ id: string }>) {
 
   const parsed = await parseRequestJson<Record<string, unknown>>(context.request);
   if (!parsed.ok) {
-    return errorResponse(parsed.error, 400, headers);
+    return errorResponse(parsed.error, parsed.status, headers);
   }
   const updates = parsed.data;
 
@@ -125,14 +149,33 @@ async function handleUpdate(context: PagesContext<{ id: string }>) {
       updates.cleanSheets !== undefined && Number.isFinite(Number(updates.cleanSheets))
         ? Math.max(0, Math.trunc(Number(updates.cleanSheets)))
         : existing.clean_sheets;
-    const photoUrl =
-      updates.photoUrl !== undefined
-        ? cleanString(updates.photoUrl, 900000) ?? existing.photo_url
-        : existing.photo_url;
-    const image =
-      updates.image !== undefined
-        ? cleanString(updates.image, 900000) ?? existing.image
-        : existing.image || photoUrl;
+    let photoUrl = existing.photo_url;
+    if (updates.photoUrl !== undefined) {
+      const rawPhoto = cleanString(updates.photoUrl, 900000);
+      if (!rawPhoto) {
+        photoUrl = null;
+      } else {
+        const safePhoto = sanitizeImageUrl(rawPhoto, 900000);
+        if (!safePhoto) {
+          return errorResponse('Invalid player photoUrl scheme or format.', 400, headers);
+        }
+        photoUrl = safePhoto;
+      }
+    }
+
+    let image = existing.image || photoUrl;
+    if (updates.image !== undefined) {
+      const rawImage = cleanString(updates.image, 900000);
+      if (!rawImage) {
+        image = null;
+      } else {
+        const safeImage = sanitizeImageUrl(rawImage, 900000);
+        if (!safeImage) {
+          return errorResponse('Invalid player image URL scheme or format.', 400, headers);
+        }
+        image = safeImage;
+      }
+    }
     const updatedAt = nowIso();
 
     await db
@@ -180,8 +223,14 @@ async function handleUpdate(context: PagesContext<{ id: string }>) {
       .bind(id)
       .first<PlayerRow>();
 
+    await invalidateEdgeCachePaths(context.request.url, [
+      '/api/players',
+      `/api/players/${encodeURIComponent(id)}`,
+      '/api/static-data.json',
+    ]);
+
     return jsonResponse(
-      { success: true, player: updatedRow ? mapPlayerRow(updatedRow) : null },
+      { success: true, cacheInvalidated: true, player: updatedRow ? mapPlayerRow(updatedRow) : null },
       200,
       headers
     );
@@ -204,6 +253,9 @@ export async function onRequestDelete(context: PagesContext<{ id: string }>) {
   const authResult = await requireAdminAuth(context.request, context.env);
   if (!authResult.ok) return authResult.response;
 
+  const rateLimited = enforceApiRateLimit(context.request, 'players-write', 60, 60_000, headers);
+  if (rateLimited) return rateLimited;
+
   const id = context.params?.id;
   if (!isValidId(id)) {
     return errorResponse('Invalid player ID.', 400, headers);
@@ -216,7 +268,12 @@ export async function onRequestDelete(context: PagesContext<{ id: string }>) {
 
   try {
     await db.prepare('DELETE FROM players WHERE id = ?').bind(id).run();
-    return jsonResponse({ success: true, deletedId: id }, 200, headers);
+    await invalidateEdgeCachePaths(context.request.url, [
+      '/api/players',
+      `/api/players/${encodeURIComponent(id)}`,
+      '/api/static-data.json',
+    ]);
+    return jsonResponse({ success: true, cacheInvalidated: true, deletedId: id }, 200, headers);
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Failed to delete player.';
     return errorResponse(message, 500, headers);

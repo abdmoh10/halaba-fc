@@ -67,7 +67,7 @@ export default defineConfig(() => {
         workbox: {
           cleanupOutdatedCaches: true,
           maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
-          globPatterns: ['index.html', 'offline.html', 'manifest.webmanifest', 'favicon.png', 'apple-touch-icon.png', 'icon.svg', 'pwa-*.png', 'assets/index-*.{js,css}', 'assets/vendor-react-*.js', 'images/halaba-crest-260.webp', 'images/halaba_stadium_hero_mobile.webp'],
+          globPatterns: ['index.html', 'offline.html', 'manifest.webmanifest', 'favicon.png', 'apple-touch-icon.png', 'icon.svg', 'pwa-*.png', 'data/club-static.json', 'assets/index-*.{js,css}', 'assets/vendor-react-*.js', 'images/halaba-crest-260.webp', 'images/halaba_stadium_hero_mobile.webp'],
           globIgnores: ['**/*-legacy-*.js', '**/polyfills-legacy-*.js', '**/HalabaCityFC*.apk', '**/ota/**'],
           navigateFallbackDenylist: [/^\/api/, /\/sitemap\.xml$/i, /\/robots\.txt$/i],
           runtimeCaching: [
@@ -100,6 +100,20 @@ export default defineConfig(() => {
               },
             },
             {
+              urlPattern: /\/data\/.*\.json(?:\?.*)?$/i,
+              handler: 'StaleWhileRevalidate',
+              options: {
+                cacheName: 'static-club-data-cache',
+                expiration: {
+                  maxEntries: 20,
+                  maxAgeSeconds: 60 * 60 * 24 * 30, // 30 days
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
               urlPattern: /\/api\/club-badge/i,
               handler: 'CacheFirst',
               options: {
@@ -107,6 +121,20 @@ export default defineConfig(() => {
                 expiration: {
                   maxEntries: 120,
                   maxAgeSeconds: 60 * 60 * 24 * 30, // 30 days
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
+              urlPattern: /\/api\/(?:static-data\.json|club-settings|players|staff|sponsors|news)(?:\?.*)?$/i,
+              handler: 'StaleWhileRevalidate',
+              options: {
+                cacheName: 'club-static-api-cache',
+                expiration: {
+                  maxEntries: 60,
+                  maxAgeSeconds: 60 * 60 * 24 * 7, // 7 days
                 },
                 cacheableResponse: {
                   statuses: [0, 200],
@@ -129,7 +157,7 @@ export default defineConfig(() => {
               },
             },
             {
-              urlPattern: /\/api\/(?:standings|matches|news|club-settings|players|staff|sponsors|products)(?:\?.*)?$/i,
+              urlPattern: /\/api\/(?:standings|matches|products)(?:\?.*)?$/i,
               handler: 'NetworkFirst',
               options: {
                 cacheName: 'club-api-cache',

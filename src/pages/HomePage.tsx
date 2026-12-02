@@ -30,6 +30,7 @@ import {
   getLocalizedPersonName,
 } from '../utils/localization';
 import { formatTeamName } from '../utils/formatTeamName';
+import { getSafeImageUrl } from '../utils/url';
 
 interface HomePageProps {
   onOpenMatchModal: (matchId: string) => void;
@@ -51,6 +52,7 @@ export const HomePage: React.FC<HomePageProps> = ({
     openDonationModal,
     shopItems,
     openCheckoutModal,
+    lastSyncTime,
   } = useClub();
   const { isInstalled } = usePWAInstall();
   const [showAllStandings, setShowAllStandings] = useState(false);
@@ -438,7 +440,7 @@ export const HomePage: React.FC<HomePageProps> = ({
               >
                 <div className="relative aspect-video overflow-hidden bg-neutral-950">
                   <img
-                    src={article.imageUrl || ClubImages.matchAction}
+                    src={getSafeImageUrl(article.imageUrl) || ClubImages.matchAction}
                     alt={title}
                     width={840}
                     height={472}
@@ -492,6 +494,20 @@ export const HomePage: React.FC<HomePageProps> = ({
                   ? `የኢትዮጵያ ፕሪሚየር ሊግ (ከፍተኛ ዲቪዚዮን) • የ2026/27 የውድድር ዘመን (ሀላባ ከተማ በ${halabaStanding?.position || 5}ኛ ደረጃ • ${halabaStanding?.points || 8} ነጥብ)`
                   : `Ethiopian Premier League (Top Tier) • 2026/27 Season (Halaba Ketema in #${halabaStanding?.position || 5} • ${halabaStanding?.points || 8} Pts)`}
               </p>
+              {lastSyncTime && (
+                <p className="text-[11px] text-neutral-400/90 mt-1 flex items-center gap-1.5">
+                  <Clock className="w-3 h-3 text-emerald-400 shrink-0" />
+                  <span>
+                    {t.lastUpdatedLabel}{' '}
+                    {lastSyncTime.toLocaleString(language === 'am' ? 'am-ET' : 'en-US', {
+                      month: 'short',
+                      day: 'numeric',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                  </span>
+                </p>
+              )}
             </div>
             <div className="flex items-center gap-2 self-start sm:self-auto flex-wrap">
               <div className="inline-flex rounded-xl bg-neutral-950 p-1 border border-neutral-800">
@@ -663,7 +679,10 @@ export const HomePage: React.FC<HomePageProps> = ({
               >
                 <div className="relative aspect-square w-full bg-neutral-950 overflow-hidden flex items-center justify-center p-4">
                   <img
-                    src={item.imageUrl}
+                    src={
+                      getSafeImageUrl(item.imageUrl) ||
+                      'https://images.unsplash.com/photo-1577212017184-80cc0da11082?auto=format&fit=crop&w=800&q=80'
+                    }
                     alt={name}
                     width={640}
                     height={640}

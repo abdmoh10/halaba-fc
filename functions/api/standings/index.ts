@@ -2,6 +2,7 @@ import {
   D1Database,
   D1PreparedStatement,
   PagesContext,
+  ValidationError,
   cleanString,
   ensureDb,
   errorResponse,
@@ -11,16 +12,21 @@ import {
   getPublicCorsHeaders,
   handleOptionsRequest,
   isValidId,
+  isValidationError,
   jsonResponse,
   parseRequestJson,
   safeJsonParse,
+  sanitizeImageUrl,
   toDbBool,
 } from '../../../cf-lib/d1';
 import { requireAdminAuth } from '../../../cf-lib/firebaseAuth';
+import { enforceApiRateLimit } from '../../../cf-lib/rateLimit';
+import { invalidateEdgeCachePaths, withPublicEdgeCache } from '../../../cf-lib/cache';
 import { fetchOfficialSportsDbStandings, toProxiedBadgeUrl } from '../../../cf-lib/sportsdb';
 
 export const DEFAULT_COMPETITION = 'ETHIOPIAN_PREMIER_LEAGUE';
 export const DEFAULT_SEASON = '2026-2027';
+const STANDINGS_CACHE_CONTROL = 'public, max-age=30, s-maxage=60, stale-while-revalidate=180';
 
 export type StandingsUpdateMode = 'automatic' | 'manual';
 
@@ -111,7 +117,8 @@ export function mapStandingRow(row: Record<string, unknown>) {
 
   const isHalaba = teamId === 'halaba' || fromDbBool(row.is_halaba, false);
   const rawBadgeUrl = typeof row.badge_url === 'string' && row.badge_url ? row.badge_url : undefined;
-  const badgeUrl = toProxiedBadgeUrl(rawBadgeUrl);
+  const proxiedBadge = toProxiedBadgeUrl(rawBadgeUrl);
+  const badgeUrl = proxiedBadge ? sanitizeImageUrl(proxiedBadge, 512) || undefined : undefined;
 
   return {
     id: String(row.id || ''),
@@ -157,6 +164,68 @@ export function sortAndRankStandings<T extends {
     ...item,
     position: idx + 1,
   }));
+}
+
+export function areStandingsEquivalent(
+  existingRows: MappedStandingRow[],
+  incomingRows: MappedStandingRow[]
+): boolean {
+  if (existingRows.length === 0 || existingRows.length !== incomingRows.length) {
+    return false;
+  }
+  const byTeamA = [...existingRows].sort((a, b) => a.teamId.localeCompare(b.teamId));
+  const byTeamB = [...incomingRows].sort((a, b) => a.teamId.localeCompare(b.teamId));
+  for (let i = 0; i < byTeamA.length; i++) {
+    const a = byTeamA[i];
+    const b = byTeamB[i];
+    if (
+      a.teamId !== b.teamId ||
+      a.position !== b.position ||
+      a.teamName !== b.teamName ||
+      a.played !== b.played ||
+      a.won !== b.won ||
+      a.drawn !== b.drawn ||
+      a.lost !== b.lost ||
+      a.goalsFor !== b.goalsFor ||
+      a.goalsAgainst !== b.goalsAgainst ||
+      a.goalDifference !== b.goalDifference ||
+      a.points !== b.points ||
+      Boolean(a.isHalaba) !== Boolean(b.isHalaba) ||
+      a.form.join(',') !== b.form.join(',') ||
+      (toProxiedBadgeUrl(a.badgeUrl) || '') !== (toProxiedBadgeUrl(b.badgeUrl) || '')
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export async function invalidateStandingsEdgeCache(
+  requestUrl: string,
+  competition: string,
+  season: string,
+  teamIds: string[] = []
+): Promise<number> {
+  const paths = [
+    `/api/standings?competition=${encodeURIComponent(competition)}&season=${encodeURIComponent(season)}`,
+  ];
+  if (competition === DEFAULT_COMPETITION && season === DEFAULT_SEASON) {
+    paths.push(
+      '/api/standings',
+      `/api/standings?competition=${encodeURIComponent(DEFAULT_COMPETITION)}`,
+      `/api/standings?season=${encodeURIComponent(DEFAULT_SEASON)}`
+    );
+  }
+  for (const tid of teamIds) {
+    if (!tid) continue;
+    paths.push(
+      `/api/standings/${encodeURIComponent(tid)}?competition=${encodeURIComponent(competition)}&season=${encodeURIComponent(season)}`
+    );
+    if (competition === DEFAULT_COMPETITION && season === DEFAULT_SEASON) {
+      paths.push(`/api/standings/${encodeURIComponent(tid)}`);
+    }
+  }
+  return invalidateEdgeCachePaths(requestUrl, paths);
 }
 
 export async function getStandingsSettings(
@@ -392,7 +461,15 @@ export function normalizeStandingInput(
   const lost = Math.max(0, Math.trunc(Number(input.lost) || 0));
   const points = Math.max(0, Math.trunc(Number(input.points) || 0));
   const isHalaba = toDbBool(input.isHalaba ?? input.is_halaba ?? teamId === 'halaba');
-  const badgeUrl = cleanString(input.badgeUrl ?? input.badge_url, 512) || undefined;
+  const rawBadgeInput = cleanString(input.badgeUrl ?? input.badge_url, 512);
+  let badgeUrl: string | undefined;
+  if (rawBadgeInput) {
+    const safeBadge = sanitizeImageUrl(rawBadgeInput, 512);
+    if (!safeBadge) {
+      throw new ValidationError('Invalid standing badgeUrl scheme or format.');
+    }
+    badgeUrl = safeBadge;
+  }
   const rowId = existingRowId || makeStandingRowId(competition, season, teamId);
 
   return {
@@ -548,53 +625,83 @@ export async function onRequestOptions(context: PagesContext) {
 }
 
 export async function onRequestGet(context: PagesContext) {
-  const headers = getPublicCorsHeaders('public, max-age=30, s-maxage=60, stale-while-revalidate=180');
+  const url = new URL(context.request.url);
+  const competition = normalizeCompetition(url.searchParams.get('competition'));
+  const season = normalizeSeason(url.searchParams.get('season'));
+  const includeHistory =
+    url.searchParams.get('includeHistory') === '1' ||
+    url.searchParams.get('includeHistory') === 'true' ||
+    url.searchParams.get('history') === '1';
+
+  let responseHeaders: Record<string, string> = getPublicCorsHeaders(STANDINGS_CACHE_CONTROL);
+  if (includeHistory) {
+    const authResult = await requireAdminAuth(context.request, context.env);
+    if (!authResult.ok) return authResult.response;
+    responseHeaders = getAuthenticatedCorsHeaders(context.request, context.env, 'GET, OPTIONS');
+  }
+
   const db = ensureDb(context.env);
   if (!db) {
-    return errorResponse('D1 database binding is unavailable.', 503, getPublicCorsHeaders('no-store'));
+    return errorResponse('D1 database binding is unavailable.', 503, includeHistory ? responseHeaders : getPublicCorsHeaders('no-store'));
   }
 
-  try {
-    const url = new URL(context.request.url);
-    const competition = normalizeCompetition(url.searchParams.get('competition'));
-    const season = normalizeSeason(url.searchParams.get('season'));
-    const includeHistory =
-      url.searchParams.get('includeHistory') === '1' ||
-      url.searchParams.get('includeHistory') === 'true' ||
-      url.searchParams.get('history') === '1';
+  const bypassCache = includeHistory || url.searchParams.get('refresh') === '1';
 
-    const [standings, settings, history] = await Promise.all([
-      readStandingsForScope(db, competition, season),
-      getStandingsSettings(db, competition, season),
-      includeHistory ? readStandingsHistory(db, competition, season, 15) : Promise.resolve(undefined),
-    ]);
+  const produceResponse = async () => {
+    try {
+      const [standings, settings, history] = await Promise.all([
+        readStandingsForScope(db, competition, season),
+        getStandingsSettings(db, competition, season),
+        includeHistory ? readStandingsHistory(db, competition, season, 15) : Promise.resolve(undefined),
+      ]);
 
-    return jsonResponse(
-      {
-        success: true,
-        configured: true,
-        source: 'cloudflare-d1',
-        competition,
-        season,
-        updateMode: settings.updateMode,
-        settings,
-        count: standings.length,
-        standings,
-        ...(history ? { history } : {}),
-      },
-      200,
-      headers
-    );
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Failed to load standings from D1.';
-    return errorResponse(message, 500, getPublicCorsHeaders('no-store'));
+      return jsonResponse(
+        {
+          success: true,
+          configured: true,
+          source: 'cloudflare-d1',
+          competition,
+          season,
+          updateMode: settings.updateMode,
+          settings,
+          count: standings.length,
+          standings,
+          ...(history ? { history } : {}),
+        },
+        200,
+        responseHeaders
+      );
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Failed to load standings from D1.';
+      return errorResponse(message, 500, includeHistory ? responseHeaders : getPublicCorsHeaders('no-store'));
+    }
+  };
+
+  if (includeHistory) {
+    return produceResponse();
   }
+
+  const canonicalCacheUrl = `${url.origin}/api/standings?competition=${encodeURIComponent(competition)}&season=${encodeURIComponent(season)}`;
+  const { response } = await withPublicEdgeCache(
+    {
+      request: context.request,
+      cacheControl: STANDINGS_CACHE_CONTROL,
+      bypassCache,
+      cacheKeyUrl: canonicalCacheUrl,
+    },
+    produceResponse
+  );
+
+  return response;
 }
 
 async function handleBulkOrAction(context: PagesContext) {
   const headers = getAuthenticatedCorsHeaders(context.request, context.env);
   const authResult = await requireAdminAuth(context.request, context.env);
   if (!authResult.ok) return authResult.response;
+
+  const rateLimited = enforceApiRateLimit(context.request, 'standings-write', 60, 60_000, headers);
+  if (rateLimited) return rateLimited;
 
   const db = ensureDb(context.env);
   if (!db) {
@@ -603,7 +710,7 @@ async function handleBulkOrAction(context: PagesContext) {
 
   const parsed = await parseRequestJson<Record<string, unknown>>(context.request);
   if (!parsed.ok) {
-    return errorResponse(parsed.error, 400, headers);
+    return errorResponse(parsed.error, parsed.status, headers);
   }
 
   const body = parsed.data;
@@ -628,6 +735,27 @@ async function handleBulkOrAction(context: PagesContext) {
           readScopeGuardSnapshot(db, competition, season),
           readStandingsForScope(db, competition, season),
         ]);
+
+        if (preSnapshot.updateMode === requestedMode) {
+          const settings = await getStandingsSettings(db, competition, season);
+          return jsonResponse(
+            {
+              success: true,
+              configured: true,
+              unchanged: true,
+              skippedWrite: true,
+              competition,
+              season,
+              updateMode: settings.updateMode,
+              settings,
+              count: existingStandings.length,
+              standings: existingStandings,
+            },
+            200,
+            headers
+          );
+        }
+
         const timestamp = nextMonotonicTimestamp(
           preSnapshot.settingsUpdatedAt,
           preSnapshot.maxUpdatedAt,
@@ -670,6 +798,8 @@ async function handleBulkOrAction(context: PagesContext) {
         );
       }
 
+      await invalidateStandingsEdgeCache(context.request.url, competition, season);
+
       const [settings, history] = await Promise.all([
         getStandingsSettings(db, competition, season),
         readStandingsHistory(db, competition, season, 15),
@@ -679,6 +809,7 @@ async function handleBulkOrAction(context: PagesContext) {
         {
           success: true,
           configured: true,
+          cacheInvalidated: true,
           competition,
           season,
           updateMode: settings.updateMode,
@@ -694,7 +825,10 @@ async function handleBulkOrAction(context: PagesContext) {
 
     // 2. Automatic external SportsDB refresh protected purely by atomic D1 SQL guards
     if (action === 'refresh') {
-      const preSnapshot = await readScopeGuardSnapshot(db, competition, season);
+      const [preSnapshot, existingRows] = await Promise.all([
+        readScopeGuardSnapshot(db, competition, season),
+        readStandingsForScope(db, competition, season),
+      ]);
       if (preSnapshot.updateMode === 'manual') {
         return errorResponse(
           `Standings for ${competition} (${season}) are in manual mode. Automatic refresh is blocked.`,
@@ -740,6 +874,57 @@ async function handleBulkOrAction(context: PagesContext) {
         )
       );
 
+      // Skip identical D1 writes when table already matches incoming normalized standings
+      if (
+        existingRows.length > 0 &&
+        preSnapshot.latestHistoryId !== null &&
+        areStandingsEquivalent(
+          existingRows,
+          preparedItems.map((p) => p.normalized)
+        )
+      ) {
+        const postFetchSnapshot = await readScopeGuardSnapshot(db, competition, season);
+        if (postFetchSnapshot.updateMode === 'manual') {
+          return errorResponse(
+            `Standings for ${competition} (${season}) were switched to manual mode; automatic write aborted.`,
+            409,
+            headers,
+            { blocked: true, mode: 'manual', competition, season }
+          );
+        }
+        if (
+          postFetchSnapshot.latestHistoryId !== preSnapshot.latestHistoryId ||
+          postFetchSnapshot.settingsUpdatedAt !== preSnapshot.settingsUpdatedAt ||
+          postFetchSnapshot.maxUpdatedAt !== preSnapshot.maxUpdatedAt
+        ) {
+          return errorResponse(
+            'Standings changed concurrently while refresh was running; stale refresh aborted.',
+            409,
+            headers,
+            { stale: true, competition, season }
+          );
+        }
+
+        const settings = await getStandingsSettings(db, competition, season);
+        return jsonResponse(
+          {
+            success: true,
+            configured: true,
+            unchanged: true,
+            skippedWrite: true,
+            source: fetchResult.source,
+            competition,
+            season,
+            updateMode: settings.updateMode,
+            settings,
+            count: existingRows.length,
+            standings: existingRows,
+          },
+          200,
+          headers
+        );
+      }
+
       const { statement: guardedHistoryStmt } = buildGuardedHistoryStatement(
         db,
         competition,
@@ -778,6 +963,13 @@ async function handleBulkOrAction(context: PagesContext) {
         );
       }
 
+      await invalidateStandingsEdgeCache(
+        context.request.url,
+        competition,
+        season,
+        preparedItems.map((p) => p.teamId)
+      );
+
       const [standings, postSettings, history] = await Promise.all([
         readStandingsForScope(db, competition, season),
         getStandingsSettings(db, competition, season),
@@ -788,6 +980,7 @@ async function handleBulkOrAction(context: PagesContext) {
         {
           success: true,
           configured: true,
+          cacheInvalidated: true,
           source: fetchResult.source,
           competition,
           season,
@@ -806,7 +999,10 @@ async function handleBulkOrAction(context: PagesContext) {
     const isAutomaticWrite =
       body.source === 'sportsdb' || body.source === 'automatic' || action === 'autoSync';
 
-    const preSnapshot = await readScopeGuardSnapshot(db, competition, season);
+    const [preSnapshot, existingRows] = await Promise.all([
+      readScopeGuardSnapshot(db, competition, season),
+      readStandingsForScope(db, competition, season),
+    ]);
     if (isAutomaticWrite && preSnapshot.updateMode === 'manual') {
       return errorResponse(
         `Standings for ${competition} (${season}) are in manual mode. Automatic updates are blocked.`,
@@ -850,6 +1046,35 @@ async function handleBulkOrAction(context: PagesContext) {
           historyId
         )
       );
+
+      const switchingToManual = !isAutomaticWrite && body.lockManual === true && preSnapshot.updateMode !== 'manual';
+      if (
+        !switchingToManual &&
+        existingRows.length > 0 &&
+        preSnapshot.latestHistoryId !== null &&
+        areStandingsEquivalent(
+          existingRows,
+          preparedItems.map((p) => p.normalized)
+        )
+      ) {
+        const settings = await getStandingsSettings(db, competition, season);
+        return jsonResponse(
+          {
+            success: true,
+            configured: true,
+            unchanged: true,
+            skippedWrite: true,
+            competition,
+            season,
+            updateMode: settings.updateMode,
+            settings,
+            count: existingRows.length,
+            standings: existingRows,
+          },
+          200,
+          headers
+        );
+      }
 
       const changeReason =
         cleanString(body.reason, 120) ||
@@ -901,6 +1126,13 @@ async function handleBulkOrAction(context: PagesContext) {
         );
       }
 
+      await invalidateStandingsEdgeCache(
+        context.request.url,
+        competition,
+        season,
+        preparedItems.map((p) => p.teamId)
+      );
+
       const [standings, nextSettings, history] = await Promise.all([
         readStandingsForScope(db, competition, season),
         getStandingsSettings(db, competition, season),
@@ -911,6 +1143,7 @@ async function handleBulkOrAction(context: PagesContext) {
         {
           success: true,
           configured: true,
+          cacheInvalidated: true,
           competition,
           season,
           updateMode: nextSettings.updateMode,
@@ -925,7 +1158,6 @@ async function handleBulkOrAction(context: PagesContext) {
     }
 
     // 4. Single-team upsert via collection endpoint — single atomic D1 batch
-    const existingRows = await readStandingsForScope(db, competition, season);
     const incomingId = cleanString(body.teamId ?? body.team_id ?? body.id, 64);
     if (!incomingId || !isValidId(incomingId)) {
       return errorResponse('Invalid standing teamId.', 400, headers);
@@ -991,6 +1223,13 @@ async function handleBulkOrAction(context: PagesContext) {
       );
     }
 
+    await invalidateStandingsEdgeCache(
+      context.request.url,
+      competition,
+      season,
+      [canonicalTeamId]
+    );
+
     const [standings, nextSettings, history] = await Promise.all([
       readStandingsForScope(db, competition, season),
       getStandingsSettings(db, competition, season),
@@ -1001,6 +1240,7 @@ async function handleBulkOrAction(context: PagesContext) {
       {
         success: true,
         configured: true,
+        cacheInvalidated: true,
         competition,
         season,
         updateMode: nextSettings.updateMode,
@@ -1012,6 +1252,9 @@ async function handleBulkOrAction(context: PagesContext) {
       headers
     );
   } catch (err: unknown) {
+    if (isValidationError(err)) {
+      return errorResponse(err.message, 400, headers);
+    }
     const message = err instanceof Error ? err.message : 'Failed to save standings to D1.';
     return errorResponse(message, 500, headers);
   }

@@ -1,6 +1,7 @@
 import {
   D1Database,
   PagesContext,
+  ValidationError,
   cleanString,
   detectTableSchema,
   ensureDb,
@@ -10,14 +11,17 @@ import {
   getPublicCorsHeaders,
   handleOptionsRequest,
   isValidId,
+  isValidationError,
   jsonResponse,
   normalizeLocalizedText,
   nowIso,
   parseRequestJson,
   safeJsonParse,
+  sanitizeImageUrl,
   toDbBool,
 } from '../../../cf-lib/d1';
 import { requireAdminAuth } from '../../../cf-lib/firebaseAuth';
+import { enforceApiRateLimit } from '../../../cf-lib/rateLimit';
 
 const CANDIDATE_TABLES = ['products', 'shop_products', 'shop_items', 'merchandise'] as const;
 const VALID_CATEGORIES = new Set(['JERSEY', 'KIT', 'ACCESSORY']);
@@ -64,12 +68,15 @@ export function mapProductRow(row: Record<string, unknown>) {
   const rawCategory = typeof row.category === 'string' ? row.category.trim().toUpperCase() : 'JERSEY';
   const category = VALID_CATEGORIES.has(rawCategory) ? rawCategory : 'JERSEY';
 
+  const rawImageVal = row.image_url ?? row.imageUrl ?? row.image ?? '';
+  const safeImageUrl = typeof rawImageVal === 'string' && rawImageVal ? sanitizeImageUrl(rawImageVal, 900000) || '' : '';
+
   return {
     id: String(row.id || ''),
     name: nameObj,
     description: descObj,
     price: typeof row.price === 'number' ? row.price : Number(row.price) || 0,
-    imageUrl: String(row.image_url ?? row.imageUrl ?? row.image ?? ''),
+    imageUrl: safeImageUrl,
     availableSizes: availableSizes.length > 0 ? availableSizes : ['S', 'M', 'L', 'XL'],
     category,
     inStock: fromDbBool(row.in_stock ?? row.inStock, true),
@@ -88,20 +95,28 @@ export async function upsertProductRow(
       ? input.id.trim()
       : `shop-${Date.now()}`;
   if (!isValidId(id)) {
-    throw new Error('Invalid product ID.');
+    throw new ValidationError('Invalid product ID.');
   }
 
   const nameObj = normalizeLocalizedText(input.name, '');
   if (!nameObj.en && !nameObj.am && !nameObj.om) {
-    throw new Error('Product name is required.');
+    throw new ValidationError('Product name is required.');
   }
   const descObj = normalizeLocalizedText(input.description, nameObj.en);
   const price = Number(input.price);
   if (!Number.isFinite(price) || price < 0) {
-    throw new Error('Product price must be a non-negative number.');
+    throw new ValidationError('Product price must be a non-negative number.');
   }
 
-  const imageUrl = cleanString(input.imageUrl, 900000) || '';
+  const rawImageInput = cleanString(input.imageUrl, 900000);
+  let imageUrl = '';
+  if (rawImageInput) {
+    const safeImg = sanitizeImageUrl(rawImageInput, 900000);
+    if (!safeImg) {
+      throw new ValidationError('Invalid product imageUrl scheme or format.');
+    }
+    imageUrl = safeImg;
+  }
   const availableSizes = Array.isArray(input.availableSizes)
     ? input.availableSizes.map((s) => String(s).trim()).filter(Boolean)
     : ['S', 'M', 'L', 'XL'];
@@ -225,6 +240,9 @@ export async function onRequestPost(context: PagesContext) {
   const authResult = await requireAdminAuth(context.request, context.env);
   if (!authResult.ok) return authResult.response;
 
+  const rateLimited = enforceApiRateLimit(context.request, 'products-write', 60, 60_000, headers);
+  if (rateLimited) return rateLimited;
+
   const db = ensureDb(context.env);
   if (!db) {
     return errorResponse('D1 database binding is unavailable.', 503, headers);
@@ -232,7 +250,7 @@ export async function onRequestPost(context: PagesContext) {
 
   const parsed = await parseRequestJson<Record<string, unknown>>(context.request);
   if (!parsed.ok) {
-    return errorResponse(parsed.error, 400, headers);
+    return errorResponse(parsed.error, parsed.status, headers);
   }
 
   try {
@@ -276,7 +294,10 @@ export async function onRequestPost(context: PagesContext) {
       headers
     );
   } catch (err: unknown) {
+    if (isValidationError(err)) {
+      return errorResponse(err.message, 400, headers);
+    }
     const message = err instanceof Error ? err.message : 'Failed to save product to D1.';
-    return errorResponse(message, 400, headers);
+    return errorResponse(message, 500, headers);
   }
 }

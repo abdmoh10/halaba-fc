@@ -83,7 +83,7 @@ export function useStandings(): UseStandingsResult {
 
     try {
       // 1. First priority: Fetch from backend live league endpoint to consume ZERO Firestore reads
-      const res = await fetch(resolveApiUrl('/api/standings/live'), { cache: 'no-cache' });
+      const res = await fetch(resolveApiUrl('/api/standings/live'), { cache: 'default' });
       if (res.ok) {
         const json = await res.json();
         if (json.success && Array.isArray(json.standings) && json.standings.length > 0) {
@@ -177,7 +177,7 @@ export function useStandings(): UseStandingsResult {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       if (typeof navigator !== 'undefined' && !navigator.onLine) return;
       const now = Date.now();
-      if (now - lastResumeFetchMs < 15000) return;
+      if (now - lastResumeFetchMs < 90000) return;
       lastResumeFetchMs = now;
       fetchFreshData();
     };

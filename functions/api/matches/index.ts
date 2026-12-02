@@ -12,9 +12,14 @@ import {
   nowIso,
   parseRequestJson,
   safeJsonParse,
+  sanitizeImageUrl,
 } from '../../../cf-lib/d1';
 import { requireAdminAuth } from '../../../cf-lib/firebaseAuth';
+import { enforceApiRateLimit } from '../../../cf-lib/rateLimit';
+import { invalidateEdgeCachePaths, withPublicEdgeCache } from '../../../cf-lib/cache';
 import { toProxiedBadgeUrl } from '../../../cf-lib/sportsdb';
+
+const MATCHES_CACHE_CONTROL = 'public, max-age=60, s-maxage=120, stale-while-revalidate=300';
 
 export interface MatchRow {
   id: string;
@@ -68,10 +73,22 @@ export function mapMatchRow(row: MatchRow) {
   const scorers = safeJsonParse<unknown[] | undefined>(row.scorers_json, undefined);
 
   if (homeTeam && typeof homeTeam.logo === 'string') {
-    homeTeam.logo = toProxiedBadgeUrl(homeTeam.logo);
+    const proxiedHomeLogo = toProxiedBadgeUrl(homeTeam.logo);
+    const safeHomeLogo = proxiedHomeLogo ? sanitizeImageUrl(proxiedHomeLogo, 512) || undefined : undefined;
+    if (safeHomeLogo) {
+      homeTeam.logo = safeHomeLogo;
+    } else {
+      delete homeTeam.logo;
+    }
   }
   if (awayTeam && typeof awayTeam.logo === 'string') {
-    awayTeam.logo = toProxiedBadgeUrl(awayTeam.logo);
+    const proxiedAwayLogo = toProxiedBadgeUrl(awayTeam.logo);
+    const safeAwayLogo = proxiedAwayLogo ? sanitizeImageUrl(proxiedAwayLogo, 512) || undefined : undefined;
+    if (safeAwayLogo) {
+      awayTeam.logo = safeAwayLogo;
+    } else {
+      delete awayTeam.logo;
+    }
   }
 
   return {
@@ -97,6 +114,44 @@ export function mapMatchRow(row: MatchRow) {
   };
 }
 
+export function sanitizeMatchTeamPayload(
+  rawTeam: unknown,
+  label: 'homeTeam' | 'awayTeam'
+): { ok: boolean; team?: { id: string; name: string; isHalaba: boolean; logo?: string }; error?: string } {
+  if (!rawTeam || typeof rawTeam !== 'object' || Array.isArray(rawTeam)) {
+    return { ok: false, error: `${label} object is required.` };
+  }
+  const obj = rawTeam as Record<string, unknown>;
+  const name = cleanString(obj.name, 160);
+  if (!name) {
+    return { ok: false, error: `${label}.name is required.` };
+  }
+  const idRaw = cleanString(obj.id, 64);
+  const id = idRaw && isValidId(idRaw) ? idRaw : label === 'homeTeam' ? 'halaba' : 'away';
+  const isHalaba = Boolean(obj.isHalaba) || id === 'halaba' || name.toLowerCase().includes('halaba');
+
+  const rawLogo = cleanString(obj.logo, 900000);
+  let logo: string | undefined;
+  if (rawLogo) {
+    const proxied = toProxiedBadgeUrl(rawLogo);
+    const safeLogo = sanitizeImageUrl(proxied, 900000);
+    if (!safeLogo) {
+      return { ok: false, error: `Invalid ${label}.logo URL scheme or format.` };
+    }
+    logo = safeLogo;
+  }
+
+  return {
+    ok: true,
+    team: {
+      id,
+      name,
+      isHalaba,
+      ...(logo ? { logo } : {}),
+    },
+  };
+}
+
 function validateMatchPayload(input: Record<string, unknown>, requireId = false) {
   const id = typeof input.id === 'string' && input.id.trim()
     ? input.id.trim()
@@ -114,11 +169,13 @@ function validateMatchPayload(input: Record<string, unknown>, requireId = false)
     return { ok: false as const, error: 'Match date is required.' };
   }
 
-  if (!input.homeTeam || typeof input.homeTeam !== 'object' || Array.isArray(input.homeTeam)) {
-    return { ok: false as const, error: 'homeTeam object is required.' };
+  const homeTeamValidated = sanitizeMatchTeamPayload(input.homeTeam, 'homeTeam');
+  if (!homeTeamValidated.ok) {
+    return { ok: false as const, error: homeTeamValidated.error };
   }
-  if (!input.awayTeam || typeof input.awayTeam !== 'object' || Array.isArray(input.awayTeam)) {
-    return { ok: false as const, error: 'awayTeam object is required.' };
+  const awayTeamValidated = sanitizeMatchTeamPayload(input.awayTeam, 'awayTeam');
+  if (!awayTeamValidated.ok) {
+    return { ok: false as const, error: awayTeamValidated.error };
   }
 
   const statusRaw = typeof input.status === 'string' ? input.status.trim().toUpperCase() : 'UPCOMING';
@@ -144,8 +201,8 @@ function validateMatchPayload(input: Record<string, unknown>, requireId = false)
       match_date: date,
       kickoff_time: cleanString(input.kickoffTime, 32) || '15:00',
       venue: cleanString(input.venue, 256) || 'Halaba Stadium, Halaba Kulito',
-      home_team_json: JSON.stringify(input.homeTeam),
-      away_team_json: JSON.stringify(input.awayTeam),
+      home_team_json: JSON.stringify(homeTeamValidated.team),
+      away_team_json: JSON.stringify(awayTeamValidated.team),
       status,
       score_json: score,
       halftime_score_json: halftimeScore,
@@ -169,46 +226,142 @@ export async function onRequestOptions(context: PagesContext) {
 }
 
 export async function onRequestGet(context: PagesContext) {
-  const headers = getPublicCorsHeaders('public, max-age=60, s-maxage=120, stale-while-revalidate=300');
   const db = ensureDb(context.env);
   if (!db) {
     return errorResponse('D1 database binding is unavailable.', 503, getPublicCorsHeaders('no-store'));
   }
 
-  try {
-    const res = await db
-      .prepare(
-        `SELECT id, competition, competition_name, match_date, kickoff_time, venue,
-                home_team_json, away_team_json, status, score_json, halftime_score_json,
-                round, attendance, referee, live_minute, live_period,
-                live_events_json, scorers_json, summary, created_at, updated_at
-         FROM matches
-         ORDER BY match_date ASC, kickoff_time ASC`
-      )
-      .all<MatchRow>();
+  const url = new URL(context.request.url);
+  const bypassCache = url.searchParams.get('refresh') === '1';
 
-    const matches = (res.results || []).map(mapMatchRow);
+  const { response } = await withPublicEdgeCache(
+    {
+      request: context.request,
+      cacheControl: MATCHES_CACHE_CONTROL,
+      bypassCache,
+    },
+    async () => {
+      try {
+        const res = await db
+          .prepare(
+            `SELECT id, competition, competition_name, match_date, kickoff_time, venue,
+                    home_team_json, away_team_json, status, score_json, halftime_score_json,
+                    round, attendance, referee, live_minute, live_period,
+                    live_events_json, scorers_json, summary, created_at, updated_at
+             FROM matches
+             ORDER BY match_date ASC, kickoff_time ASC`
+          )
+          .all<MatchRow>();
 
-    return jsonResponse(
-      {
-        success: true,
-        source: 'cloudflare-d1',
-        count: matches.length,
-        matches,
-      },
-      200,
-      headers
-    );
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Failed to load matches from D1.';
-    return errorResponse(message, 500, getPublicCorsHeaders('no-store'));
-  }
+        const matches = (res.results || []).map(mapMatchRow);
+
+        return jsonResponse(
+          {
+            success: true,
+            source: 'cloudflare-d1',
+            count: matches.length,
+            matches,
+          },
+          200,
+          getPublicCorsHeaders(MATCHES_CACHE_CONTROL)
+        );
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : 'Failed to load matches from D1.';
+        return errorResponse(message, 500, getPublicCorsHeaders('no-store'));
+      }
+    }
+  );
+
+  return response;
+}
+
+type ValidatedMatchRecord = {
+  id: string;
+  competition: string;
+  competition_name: string;
+  match_date: string;
+  kickoff_time: string;
+  venue: string;
+  home_team_json: string;
+  away_team_json: string;
+  status: string;
+  score_json: string | null;
+  halftime_score_json: string | null;
+  round: string | null;
+  attendance: string | null;
+  referee: string | null;
+  live_minute: number | null;
+  live_period: string | null;
+  live_events_json: string | null;
+  scorers_json: string | null;
+  summary: string | null;
+};
+
+function normalizeMatchSignature(
+  dateStr: string | null | undefined,
+  homeTeamJson: string | null | undefined,
+  awayTeamJson: string | null | undefined
+): string | null {
+  const datePart = String(dateStr || '').trim().slice(0, 10);
+  if (!datePart) return null;
+  const h = safeJsonParse<Record<string, unknown>>(homeTeamJson, {});
+  const a = safeJsonParse<Record<string, unknown>>(awayTeamJson, {});
+  const hKey = String(h?.id || h?.name || '').trim().toLowerCase();
+  const aKey = String(a?.id || a?.name || '').trim().toLowerCase();
+  if (!hKey || !aKey) return null;
+  return `${datePart}::${hKey}::${aKey}`;
+}
+
+function stableJsonNormalize(raw: string | null | undefined): string | null {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const parsed = safeJsonParse<unknown>(raw, null);
+  if (parsed === null) return String(raw);
+  return JSON.stringify(parsed);
+}
+
+function isMatchRecordEqualToExisting(existing: MatchRow, incoming: ValidatedMatchRecord): boolean {
+  const effectiveScore = incoming.score_json === null ? existing.score_json : incoming.score_json;
+  const effectiveHt =
+    incoming.halftime_score_json === null ? existing.halftime_score_json : incoming.halftime_score_json;
+  const effectiveRound = incoming.round === null ? existing.round : incoming.round;
+  const effectiveAttendance = incoming.attendance === null ? existing.attendance : incoming.attendance;
+  const effectiveReferee = incoming.referee === null ? existing.referee : incoming.referee;
+  const effectiveLiveMinute = incoming.live_minute === null ? existing.live_minute : incoming.live_minute;
+  const effectiveLivePeriod = incoming.live_period === null ? existing.live_period : incoming.live_period;
+  const effectiveLiveEvents =
+    incoming.live_events_json === null ? existing.live_events_json : incoming.live_events_json;
+  const effectiveScorers = incoming.scorers_json === null ? existing.scorers_json : incoming.scorers_json;
+  const effectiveSummary = incoming.summary === null ? existing.summary : incoming.summary;
+
+  return (
+    (existing.competition || '') === (incoming.competition || '') &&
+    (existing.competition_name || '') === (incoming.competition_name || '') &&
+    (existing.match_date || '') === (incoming.match_date || '') &&
+    (existing.kickoff_time || '') === (incoming.kickoff_time || '') &&
+    (existing.venue || '') === (incoming.venue || '') &&
+    stableJsonNormalize(existing.home_team_json) === stableJsonNormalize(incoming.home_team_json) &&
+    stableJsonNormalize(existing.away_team_json) === stableJsonNormalize(incoming.away_team_json) &&
+    (existing.status || 'UPCOMING') === (incoming.status || 'UPCOMING') &&
+    stableJsonNormalize(existing.score_json) === stableJsonNormalize(effectiveScore) &&
+    stableJsonNormalize(existing.halftime_score_json) === stableJsonNormalize(effectiveHt) &&
+    (existing.round || null) === (effectiveRound || null) &&
+    (existing.attendance || null) === (effectiveAttendance || null) &&
+    (existing.referee || null) === (effectiveReferee || null) &&
+    (existing.live_minute ?? null) === (effectiveLiveMinute ?? null) &&
+    (existing.live_period || null) === (effectiveLivePeriod || null) &&
+    stableJsonNormalize(existing.live_events_json) === stableJsonNormalize(effectiveLiveEvents) &&
+    stableJsonNormalize(existing.scorers_json) === stableJsonNormalize(effectiveScorers) &&
+    (existing.summary || null) === (effectiveSummary || null)
+  );
 }
 
 export async function onRequestPost(context: PagesContext) {
   const headers = getAuthenticatedCorsHeaders(context.request, context.env);
   const authResult = await requireAdminAuth(context.request, context.env);
   if (!authResult.ok) return authResult.response;
+
+  const rateLimited = enforceApiRateLimit(context.request, 'matches-write', 60, 60_000, headers);
+  if (rateLimited) return rateLimited;
 
   const db = ensureDb(context.env);
   if (!db) {
@@ -217,7 +370,7 @@ export async function onRequestPost(context: PagesContext) {
 
   const parsedBody = await parseRequestJson<Record<string, unknown>>(context.request);
   if (!parsedBody.ok) {
-    return errorResponse(parsedBody.error, 400, headers);
+    return errorResponse(parsedBody.error, parsedBody.status, headers);
   }
 
   const body = parsedBody.data;
@@ -238,7 +391,75 @@ export async function onRequestPost(context: PagesContext) {
       }
 
       if (validRecords.length === 0) {
-        return jsonResponse({ success: true, synced: 0, matches: [] }, 200, headers);
+        return jsonResponse({ success: true, synced: 0, skippedUnchanged: 0, matches: [] }, 200, headers);
+      }
+
+      // Deduplicate incoming records by ID and fixture signature (date + home + away)
+      const dedupById = new Map<string, ValidatedMatchRecord>();
+      const seenIncomingSigs = new Set<string>();
+      for (const rec of validRecords) {
+        if (dedupById.has(rec.id)) continue;
+        const sig = normalizeMatchSignature(rec.match_date, rec.home_team_json, rec.away_team_json);
+        if (sig && seenIncomingSigs.has(sig)) continue;
+        if (sig) seenIncomingSigs.add(sig);
+        dedupById.set(rec.id, rec);
+      }
+      const uniqueIncoming = Array.from(dedupById.values());
+
+      // Inspect existing matches in D1 so we never write unchanged rows or create duplicate fixtures
+      const existingRes = await db
+        .prepare(
+          `SELECT id, competition, competition_name, match_date, kickoff_time, venue,
+                  home_team_json, away_team_json, status, score_json, halftime_score_json,
+                  round, attendance, referee, live_minute, live_period,
+                  live_events_json, scorers_json, summary, created_at, updated_at
+           FROM matches`
+        )
+        .all<MatchRow>();
+
+      const existingById = new Map<string, MatchRow>();
+      const existingBySig = new Map<string, MatchRow>();
+      for (const row of existingRes.results || []) {
+        existingById.set(row.id, row);
+        const sig = normalizeMatchSignature(row.match_date, row.home_team_json, row.away_team_json);
+        if (sig && !existingBySig.has(sig)) {
+          existingBySig.set(sig, row);
+        }
+      }
+
+      const recordsToWrite: ValidatedMatchRecord[] = [];
+      for (const rec of uniqueIncoming) {
+        const directMatch = existingById.get(rec.id);
+        if (directMatch) {
+          if (!isMatchRecordEqualToExisting(directMatch, rec)) {
+            recordsToWrite.push(rec);
+          }
+          continue;
+        }
+        const sig = normalizeMatchSignature(rec.match_date, rec.home_team_json, rec.away_team_json);
+        const sameFixtureExisting = sig ? existingBySig.get(sig) : undefined;
+        if (sameFixtureExisting) {
+          // Update the canonical existing row ID instead of inserting a duplicate match row
+          const targetRec = { ...rec, id: sameFixtureExisting.id };
+          if (!isMatchRecordEqualToExisting(sameFixtureExisting, targetRec)) {
+            recordsToWrite.push(targetRec);
+          }
+          continue;
+        }
+        recordsToWrite.push(rec);
+      }
+
+      if (recordsToWrite.length === 0) {
+        return jsonResponse(
+          {
+            success: true,
+            synced: 0,
+            skippedUnchanged: uniqueIncoming.length,
+            unchanged: true,
+          },
+          200,
+          headers
+        );
       }
 
       const stmt = db.prepare(
@@ -270,7 +491,7 @@ export async function onRequestPost(context: PagesContext) {
           updated_at = excluded.updated_at`
       );
 
-      const statements = validRecords.map((r) =>
+      const statements = recordsToWrite.map((r) =>
         stmt.bind(
           r.id,
           r.competition,
@@ -297,11 +518,17 @@ export async function onRequestPost(context: PagesContext) {
       );
 
       await executeBatch(db, statements);
+      await invalidateEdgeCachePaths(context.request.url, [
+        '/api/matches',
+        ...recordsToWrite.map((r) => `/api/matches/${encodeURIComponent(r.id)}`),
+      ]);
 
       return jsonResponse(
         {
           success: true,
-          synced: validRecords.length,
+          synced: recordsToWrite.length,
+          skippedUnchanged: uniqueIncoming.length - recordsToWrite.length,
+          cacheInvalidated: true,
         },
         200,
         headers
@@ -379,9 +606,15 @@ export async function onRequestPost(context: PagesContext) {
       .bind(r.id)
       .first<MatchRow>();
 
+    await invalidateEdgeCachePaths(context.request.url, [
+      '/api/matches',
+      `/api/matches/${encodeURIComponent(r.id)}`,
+    ]);
+
     return jsonResponse(
       {
         success: true,
+        cacheInvalidated: true,
         match: saved ? mapMatchRow(saved) : null,
       },
       201,

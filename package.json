@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
+    "generate:static": "tsx scripts/generate-static-data.ts",
+    "prebuild": "tsx scripts/generate-static-data.ts",
     "build": "tsc && vite build",
     "preview": "vite preview",
     "start": "tsx server.ts",

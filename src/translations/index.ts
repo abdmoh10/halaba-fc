@@ -120,6 +120,7 @@ export const translations = {
     points: 'Points',
     record: 'Record',
     goalsGd: 'Goals (GD)',
+    lastUpdatedLabel: 'Last Updated:',
 
     // News
     newsTitle: 'Club News & Media',
@@ -494,6 +495,7 @@ export const translations = {
     points: 'ነጥብ',
     record: 'ሪከርድ',
     goalsGd: 'ግቦች (ልዩነት)',
+    lastUpdatedLabel: 'መጨረሻ የታደሰው፡',
 
     // News
     newsTitle: 'የክለቡ ዜና እና መረጃዎች',
@@ -868,6 +870,7 @@ export const translations = {
     points: 'Qabxii',
     record: 'Galmee',
     goalsGd: 'Goolii (Garaagarummaa)',
+    lastUpdatedLabel: 'Yeroo Dhumaa Haaromfame:',
 
     // News
     newsTitle: 'Oduu fi Miidiyaa Kilabichaa',

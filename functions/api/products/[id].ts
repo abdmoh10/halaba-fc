@@ -6,11 +6,13 @@ import {
   getPublicCorsHeaders,
   handleOptionsRequest,
   isValidId,
+  isValidationError,
   jsonResponse,
   nowIso,
   parseRequestJson,
 } from '../../../cf-lib/d1';
 import { requireAdminAuth } from '../../../cf-lib/firebaseAuth';
+import { enforceApiRateLimit } from '../../../cf-lib/rateLimit';
 import { mapProductRow, resolveProductSchema, upsertProductRow } from './index';
 
 export async function onRequestOptions(context: PagesContext<{ id: string }>) {
@@ -56,6 +58,9 @@ async function handleUpdate(context: PagesContext<{ id: string }>) {
   const authResult = await requireAdminAuth(context.request, context.env);
   if (!authResult.ok) return authResult.response;
 
+  const rateLimited = enforceApiRateLimit(context.request, 'products-write', 60, 60_000, headers);
+  if (rateLimited) return rateLimited;
+
   const id = context.params?.id;
   if (!isValidId(id)) {
     return errorResponse('Invalid product ID.', 400, headers);
@@ -68,7 +73,7 @@ async function handleUpdate(context: PagesContext<{ id: string }>) {
 
   const parsed = await parseRequestJson<Record<string, unknown>>(context.request);
   if (!parsed.ok) {
-    return errorResponse(parsed.error, 400, headers);
+    return errorResponse(parsed.error, parsed.status, headers);
   }
 
   try {
@@ -107,8 +112,11 @@ async function handleUpdate(context: PagesContext<{ id: string }>) {
       headers
     );
   } catch (err: unknown) {
+    if (isValidationError(err)) {
+      return errorResponse(err.message, 400, headers);
+    }
     const message = err instanceof Error ? err.message : 'Failed to update product.';
-    return errorResponse(message, 400, headers);
+    return errorResponse(message, 500, headers);
   }
 }
 
@@ -124,6 +132,9 @@ export async function onRequestDelete(context: PagesContext<{ id: string }>) {
   const headers = getAuthenticatedCorsHeaders(context.request, context.env);
   const authResult = await requireAdminAuth(context.request, context.env);
   if (!authResult.ok) return authResult.response;
+
+  const rateLimited = enforceApiRateLimit(context.request, 'products-write', 60, 60_000, headers);
+  if (rateLimited) return rateLimited;
 
   const id = context.params?.id;
   if (!isValidId(id)) {

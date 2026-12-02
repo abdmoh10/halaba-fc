@@ -11,6 +11,7 @@ import {
   PlusCircle,
 } from 'lucide-react';
 import { getLocalizedShopCategory } from '../utils/localization';
+import { getSafeImageUrl } from '../utils/url';
 
 export const ShopPage: React.FC = () => {
   const {
@@ -187,7 +188,10 @@ export const ShopPage: React.FC = () => {
                 {/* Product Image Container */}
                 <div className="relative aspect-square w-full bg-neutral-950 overflow-hidden flex items-center justify-center p-4">
                   <img
-                    src={item.imageUrl}
+                    src={
+                      getSafeImageUrl(item.imageUrl) ||
+                      'https://images.unsplash.com/photo-1577212017184-80cc0da11082?auto=format&fit=crop&w=800&q=80'
+                    }
                     alt={name}
                     className="w-full h-full object-cover object-center rounded-2xl group-hover:scale-105 transition-transform duration-500 filter brightness-95 contrast-105"
                     onError={(e) => {

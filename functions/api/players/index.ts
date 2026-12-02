@@ -12,9 +12,14 @@ import {
   jsonResponse,
   nowIso,
   parseRequestJson,
+  sanitizeImageUrl,
   toDbBool,
 } from '../../../cf-lib/d1';
 import { requireAdminAuth } from '../../../cf-lib/firebaseAuth';
+import { enforceApiRateLimit } from '../../../cf-lib/rateLimit';
+import { invalidateEdgeCachePaths, withPublicEdgeCache } from '../../../cf-lib/cache';
+
+const PLAYERS_CACHE_CONTROL = 'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400';
 
 export interface PlayerRow {
   id: string;
@@ -37,7 +42,9 @@ export interface PlayerRow {
 const VALID_POSITIONS = new Set(['Goalkeeper', 'Defender', 'Midfielder', 'Forward']);
 
 export function mapPlayerRow(row: PlayerRow) {
-  const photo = row.photo_url || row.image || undefined;
+  const safeImage = row.image ? sanitizeImageUrl(row.image, 900000) || undefined : undefined;
+  const safePhoto = row.photo_url ? sanitizeImageUrl(row.photo_url, 900000) || undefined : undefined;
+  const photo = safePhoto || safeImage || undefined;
   return {
     id: row.id,
     number: typeof row.number === 'number' ? row.number : Number(row.number) || 0,
@@ -48,7 +55,7 @@ export function mapPlayerRow(row: PlayerRow) {
     appearances: typeof row.appearances === 'number' ? row.appearances : Number(row.appearances) || 0,
     goals: typeof row.goals === 'number' ? row.goals : Number(row.goals) || 0,
     isCaptain: fromDbBool(row.is_captain, false),
-    ...(row.image ? { image: row.image } : {}),
+    ...(safeImage ? { image: safeImage } : {}),
     ...(photo ? { photoUrl: photo } : {}),
     ...(row.assists !== null && row.assists !== undefined ? { assists: Number(row.assists) || 0 } : {}),
     ...(row.clean_sheets !== null && row.clean_sheets !== undefined
@@ -93,8 +100,26 @@ function validatePlayerPayload(input: Record<string, unknown>) {
       ? Math.max(0, Math.trunc(Number(input.cleanSheets) || 0))
       : 0;
 
-  const photo_url = cleanString(input.photoUrl, 900000) || cleanString(input.image, 900000) || null;
-  const image = cleanString(input.image, 900000) || photo_url;
+  const rawPhoto = cleanString(input.photoUrl, 900000);
+  let validatedPhoto: string | null = null;
+  if (rawPhoto) {
+    validatedPhoto = sanitizeImageUrl(rawPhoto, 900000);
+    if (!validatedPhoto) {
+      return { ok: false as const, error: 'Invalid player photoUrl scheme or format.' };
+    }
+  }
+
+  const rawImage = cleanString(input.image, 900000);
+  let validatedImage: string | null = null;
+  if (rawImage) {
+    validatedImage = sanitizeImageUrl(rawImage, 900000);
+    if (!validatedImage) {
+      return { ok: false as const, error: 'Invalid player image URL scheme or format.' };
+    }
+  }
+
+  const photo_url = validatedPhoto || validatedImage || null;
+  const image = validatedImage || photo_url;
 
   return {
     ok: true as const,
@@ -121,44 +146,60 @@ export async function onRequestOptions(context: PagesContext) {
 }
 
 export async function onRequestGet(context: PagesContext) {
-  const headers = getPublicCorsHeaders('public, max-age=120, s-maxage=300, stale-while-revalidate=600');
   const db = ensureDb(context.env);
   if (!db) {
     return errorResponse('D1 database binding is unavailable.', 503, getPublicCorsHeaders('no-store'));
   }
 
-  try {
-    const res = await db
-      .prepare(
-        `SELECT id, number, name, position, nationality, birth_year, appearances, goals,
-                is_captain, image, assists, clean_sheets, photo_url, created_at, updated_at
-         FROM players
-         ORDER BY number ASC, name ASC`
-      )
-      .all<PlayerRow>();
+  const url = new URL(context.request.url);
+  const bypassCache = url.searchParams.get('refresh') === '1';
 
-    const players = (res.results || []).map(mapPlayerRow);
+  const { response } = await withPublicEdgeCache(
+    {
+      request: context.request,
+      cacheControl: PLAYERS_CACHE_CONTROL,
+      bypassCache,
+    },
+    async () => {
+      try {
+        const res = await db
+          .prepare(
+            `SELECT id, number, name, position, nationality, birth_year, appearances, goals,
+                    is_captain, image, assists, clean_sheets, photo_url, created_at, updated_at
+             FROM players
+             ORDER BY number ASC, name ASC`
+          )
+          .all<PlayerRow>();
 
-    return jsonResponse(
-      {
-        success: true,
-        source: 'cloudflare-d1',
-        count: players.length,
-        players,
-      },
-      200,
-      headers
-    );
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Failed to load players from D1.';
-    return errorResponse(message, 500, getPublicCorsHeaders('no-store'));
-  }
+        const players = (res.results || []).map(mapPlayerRow);
+
+        return jsonResponse(
+          {
+            success: true,
+            source: 'cloudflare-d1',
+            count: players.length,
+            players,
+          },
+          200,
+          getPublicCorsHeaders(PLAYERS_CACHE_CONTROL)
+        );
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : 'Failed to load players from D1.';
+        return errorResponse(message, 500, getPublicCorsHeaders('no-store'));
+      }
+    }
+  );
+
+  return response;
 }
 
 export async function onRequestPost(context: PagesContext) {
   const headers = getAuthenticatedCorsHeaders(context.request, context.env);
   const authResult = await requireAdminAuth(context.request, context.env);
   if (!authResult.ok) return authResult.response;
+
+  const rateLimited = enforceApiRateLimit(context.request, 'players-write', 60, 60_000, headers);
+  if (rateLimited) return rateLimited;
 
   const db = ensureDb(context.env);
   if (!db) {
@@ -167,7 +208,7 @@ export async function onRequestPost(context: PagesContext) {
 
   const parsed = await parseRequestJson<Record<string, unknown>>(context.request);
   if (!parsed.ok) {
-    return errorResponse(parsed.error, 400, headers);
+    return errorResponse(parsed.error, parsed.status, headers);
   }
   const body = parsed.data;
   const timestamp = nowIso();
@@ -211,8 +252,9 @@ export async function onRequestPost(context: PagesContext) {
       }
 
       await executeBatch(db, statements);
+      await invalidateEdgeCachePaths(context.request.url, ['/api/players', '/api/static-data.json']);
 
-      return jsonResponse({ success: true, processed: statements.length }, 200, headers);
+      return jsonResponse({ success: true, processed: statements.length, cacheInvalidated: true }, 200, headers);
     }
 
     const validated = validatePlayerPayload(body);
@@ -270,8 +312,14 @@ export async function onRequestPost(context: PagesContext) {
       .bind(r.id)
       .first<PlayerRow>();
 
+    await invalidateEdgeCachePaths(context.request.url, [
+      '/api/players',
+      `/api/players/${encodeURIComponent(r.id)}`,
+      '/api/static-data.json',
+    ]);
+
     return jsonResponse(
-      { success: true, player: saved ? mapPlayerRow(saved) : null },
+      { success: true, cacheInvalidated: true, player: saved ? mapPlayerRow(saved) : null },
       201,
       headers
     );

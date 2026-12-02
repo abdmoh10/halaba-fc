@@ -6,6 +6,8 @@ import { MembershipTier, Language } from '../types';
 import { HalabaCrest } from '../components/HalabaCrest';
 import { ChapaPaymentModal } from '../components/ChapaPaymentModal';
 import { getChapaPublicKey, isChapaTestKey } from '../utils/chapa';
+import { ACCEPT_RASTER_IMAGES, validateAndProcessImageFile } from '../utils/fileUpload';
+import { getSafeImageUrl } from '../utils/url';
 import {
   UserPlus,
   CheckCircle2,
@@ -55,21 +57,26 @@ export const MembershipPage: React.FC = () => {
     tier: string;
   } | null>(null);
 
-  // Photo upload
-  const handlePhotoFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  // Photo upload with extension, MIME, and binary header validation
+  const [photoUploadError, setPhotoUploadError] = useState<string | null>(null);
+  const handlePhotoFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      if (file.size > 5 * 1024 * 1024) {
-        alert(language === 'am' ? 'የፎቶው መጠን ከ5 ሜጋባይት በላይ ነው። እባክዎ አነስ ያለ ፎቶ ይምረጡ።' : 'File size exceeds 5MB limit. Please choose a smaller photo.');
-        return;
-      }
-      const reader = new FileReader();
-      reader.onload = (loadEvent) => {
-        if (loadEvent.target?.result) {
-          setPhotoUrl(loadEvent.target.result as string);
-        }
-      };
-      reader.readAsDataURL(file);
+    if (!file) return;
+    setPhotoUploadError(null);
+    try {
+      const sanitizedDataUrl = await validateAndProcessImageFile(file, {
+        maxBytes: 5 * 1024 * 1024,
+        maxDim: 800,
+      });
+      setPhotoUrl(sanitizedDataUrl);
+    } catch (err: any) {
+      setPhotoUploadError(
+        language === 'am'
+          ? 'የፎቶው መጠን ከ5 ሜጋባይት በላይ ነው ወይም ትክክለኛ የምስል ፋይል (PNG/JPG/WEBP/GIF) አይደለም።'
+          : err?.message || 'Please upload a valid PNG, JPG, WEBP, or GIF image under 5MB.'
+      );
+    } finally {
+      e.target.value = '';
     }
   };
 
@@ -575,9 +582,9 @@ export const MembershipPage: React.FC = () => {
                     </div>
                   </div>
 
-                  {registrationResult.photoUrl ? (
+                  {getSafeImageUrl(registrationResult.photoUrl) ? (
                     <img
-                      src={registrationResult.photoUrl}
+                      src={getSafeImageUrl(registrationResult.photoUrl) || ''}
                       alt={registrationResult.fullName}
                       loading="eager"
                       className="w-14 h-16 object-cover rounded-xl border-2 border-amber-400 shadow-md shrink-0"
@@ -1114,7 +1121,7 @@ export const MembershipPage: React.FC = () => {
                     <span>{language === 'am' ? 'የመታወቂያ ፎቶ ይጫኑ' : 'Upload ID Photo'}</span>
                     <input
                       type="file"
-                      accept="image/*"
+                      accept={ACCEPT_RASTER_IMAGES}
                       onChange={handlePhotoFileUpload}
                       className="hidden"
                     />
@@ -1126,6 +1133,9 @@ export const MembershipPage: React.FC = () => {
                     </div>
                   )}
                 </div>
+                {photoUploadError && (
+                  <span className="text-xs text-red-400 mt-1.5 block">{photoUploadError}</span>
+                )}
               </div>
 
               {/* Privacy agreement */}

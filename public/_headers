@@ -7,6 +7,9 @@
 /images/*
   Cache-Control: public, max-age=2592000, stale-while-revalidate=86400
 
+/data/*.json
+  Cache-Control: public, max-age=300, s-maxage=3600, stale-while-revalidate=86400
+
 /*.ico
   Cache-Control: public, max-age=2592000
 
@@ -56,3 +59,6 @@
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
   X-Frame-Options: SAMEORIGIN
+  Strict-Transport-Security: max-age=31536000; includeSubDomains; preload
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(self)
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com https://checkout.chapa.co; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.cloudfunctions.net https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://api.chapa.co https://checkout.chapa.co https://api.github.com https://halaba-fc.pages.dev https://halabacitysc.com wss://*.firebaseio.com; frame-src 'self' https://checkout.chapa.co https://*.firebaseapp.com https://*.google.com; frame-ancestors 'self' https://aistudio.google.com https://*.googleusercontent.com https://*.run.app; object-src 'none'; base-uri 'self'; form-action 'self' https://checkout.chapa.co https://api.chapa.co; upgrade-insecure-requests

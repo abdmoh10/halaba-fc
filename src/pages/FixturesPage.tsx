@@ -26,6 +26,7 @@ export const FixturesPage: React.FC<FixturesPageProps> = ({ onOpenMatchModal }) 
     t,
     language,
     matches,
+    lastSyncTime,
   } = useClub();
 
   const [activeTab, setActiveTab] = useState<'ALL' | 'UPCOMING' | 'RESULTS'>('ALL');
@@ -96,6 +97,20 @@ export const FixturesPage: React.FC<FixturesPageProps> = ({ onOpenMatchModal }) 
               {t.fixturesTitle}
             </h1>
             <p className="text-neutral-400 text-sm mt-1 max-w-xl">{t.fixturesSubtitle}</p>
+            {lastSyncTime && (
+              <p className="mt-2 text-xs text-neutral-400 flex items-center gap-1.5">
+                <Clock className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <span>
+                  {t.lastUpdatedLabel}{' '}
+                  {lastSyncTime.toLocaleString(language === 'am' ? 'am-ET' : 'en-US', {
+                    month: 'short',
+                    day: 'numeric',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}
+                </span>
+              </p>
+            )}
           </div>
 
         </div>

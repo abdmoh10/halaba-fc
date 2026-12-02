@@ -15,14 +15,17 @@ import {
   toDbBool,
 } from '../../../cf-lib/d1';
 import { requireAdminAuth } from '../../../cf-lib/firebaseAuth';
+import { enforceApiRateLimit } from '../../../cf-lib/rateLimit';
+import { invalidateEdgeCachePaths, withPublicEdgeCache } from '../../../cf-lib/cache';
 import { SponsorRow, mapSponsorRow } from './index';
+
+const SPONSOR_ITEM_CACHE_CONTROL = 'public, max-age=180, s-maxage=1800, stale-while-revalidate=3600';
 
 export async function onRequestOptions(context: PagesContext<{ id: string }>) {
   return handleOptionsRequest(context.request, context.env, true);
 }
 
 export async function onRequestGet(context: PagesContext<{ id: string }>) {
-  const headers = getPublicCorsHeaders();
   const id = context.params?.id;
   if (!isValidId(id)) {
     return errorResponse('Invalid sponsor ID.', 400, getPublicCorsHeaders('no-store'));
@@ -33,31 +36,52 @@ export async function onRequestGet(context: PagesContext<{ id: string }>) {
     return errorResponse('D1 database binding is unavailable.', 503, getPublicCorsHeaders('no-store'));
   }
 
-  try {
-    const row = await db
-      .prepare(
-        `SELECT id, name, name_am, name_om, tier, tier_am, image_url, website_url,
-                description, description_am, active, display_order, created_at, updated_at
-         FROM sponsors WHERE id = ? LIMIT 1`
-      )
-      .bind(id)
-      .first<SponsorRow>();
+  const url = new URL(context.request.url);
+  const bypassCache = url.searchParams.get('refresh') === '1';
 
-    if (!row) {
-      return errorResponse('Sponsor not found.', 404, getPublicCorsHeaders('no-store'));
+  const { response } = await withPublicEdgeCache(
+    {
+      request: context.request,
+      cacheControl: SPONSOR_ITEM_CACHE_CONTROL,
+      bypassCache,
+    },
+    async () => {
+      try {
+        const row = await db
+          .prepare(
+            `SELECT id, name, name_am, name_om, tier, tier_am, image_url, website_url,
+                    description, description_am, active, display_order, created_at, updated_at
+             FROM sponsors WHERE id = ? LIMIT 1`
+          )
+          .bind(id)
+          .first<SponsorRow>();
+
+        if (!row) {
+          return errorResponse('Sponsor not found.', 404, getPublicCorsHeaders('no-store'));
+        }
+
+        return jsonResponse(
+          { success: true, sponsor: mapSponsorRow(row) },
+          200,
+          getPublicCorsHeaders(SPONSOR_ITEM_CACHE_CONTROL)
+        );
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : 'Failed to load sponsor.';
+        return errorResponse(message, 500, getPublicCorsHeaders('no-store'));
+      }
     }
+  );
 
-    return jsonResponse({ success: true, sponsor: mapSponsorRow(row) }, 200, headers);
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Failed to load sponsor.';
-    return errorResponse(message, 500, getPublicCorsHeaders('no-store'));
-  }
+  return response;
 }
 
 async function handleUpdate(context: PagesContext<{ id: string }>) {
   const headers = getAuthenticatedCorsHeaders(context.request, context.env);
   const authResult = await requireAdminAuth(context.request, context.env);
   if (!authResult.ok) return authResult.response;
+
+  const rateLimited = enforceApiRateLimit(context.request, 'sponsors-write', 60, 60_000, headers);
+  if (rateLimited) return rateLimited;
 
   const id = context.params?.id;
   if (!isValidId(id)) {
@@ -71,7 +95,7 @@ async function handleUpdate(context: PagesContext<{ id: string }>) {
 
   const parsed = await parseRequestJson<Record<string, unknown>>(context.request);
   if (!parsed.ok) {
-    return errorResponse(parsed.error, 400, headers);
+    return errorResponse(parsed.error, parsed.status, headers);
   }
   const updates = parsed.data;
 
@@ -180,8 +204,14 @@ async function handleUpdate(context: PagesContext<{ id: string }>) {
       .bind(id)
       .first<SponsorRow>();
 
+    await invalidateEdgeCachePaths(context.request.url, [
+      '/api/sponsors',
+      `/api/sponsors/${encodeURIComponent(id)}`,
+      '/api/static-data.json',
+    ]);
+
     return jsonResponse(
-      { success: true, sponsor: updatedRow ? mapSponsorRow(updatedRow) : null },
+      { success: true, cacheInvalidated: true, sponsor: updatedRow ? mapSponsorRow(updatedRow) : null },
       200,
       headers
     );
@@ -204,6 +234,9 @@ export async function onRequestDelete(context: PagesContext<{ id: string }>) {
   const authResult = await requireAdminAuth(context.request, context.env);
   if (!authResult.ok) return authResult.response;
 
+  const rateLimited = enforceApiRateLimit(context.request, 'sponsors-write', 60, 60_000, headers);
+  if (rateLimited) return rateLimited;
+
   const id = context.params?.id;
   if (!isValidId(id)) {
     return errorResponse('Invalid sponsor ID.', 400, headers);
@@ -216,7 +249,12 @@ export async function onRequestDelete(context: PagesContext<{ id: string }>) {
 
   try {
     await db.prepare('DELETE FROM sponsors WHERE id = ?').bind(id).run();
-    return jsonResponse({ success: true, deletedId: id }, 200, headers);
+    await invalidateEdgeCachePaths(context.request.url, [
+      '/api/sponsors',
+      `/api/sponsors/${encodeURIComponent(id)}`,
+      '/api/static-data.json',
+    ]);
+    return jsonResponse({ success: true, cacheInvalidated: true, deletedId: id }, 200, headers);
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Failed to delete sponsor.';
     return errorResponse(message, 500, headers);

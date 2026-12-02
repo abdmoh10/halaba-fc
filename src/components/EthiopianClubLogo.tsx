@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import halabaLogoUrl from '../assets/images/halaba-crest-260.webp';
 import { HalabaCrest } from './HalabaCrest';
 import { resolveApiUrl } from '../utils/api';
+import { getSafeImageUrl } from '../utils/url';
 
 // Official Ethiopian Premier League club crest mappings served via same-origin club-badge proxy
 export const OFFICIAL_CLUB_BADGES: Record<string, string> = {
@@ -82,7 +83,7 @@ function normalizeBadgeSrc(raw?: string | null): string | null {
   if (trimmed.startsWith('/api/')) {
     return resolveApiUrl(trimmed);
   }
-  return trimmed;
+  return getSafeImageUrl(trimmed);
 }
 
 function loadPersistedBadges(): Map<string, string | null> {

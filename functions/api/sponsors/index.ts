@@ -17,6 +17,10 @@ import {
   toDbBool,
 } from '../../../cf-lib/d1';
 import { requireAdminAuth } from '../../../cf-lib/firebaseAuth';
+import { enforceApiRateLimit } from '../../../cf-lib/rateLimit';
+import { invalidateEdgeCachePaths, withPublicEdgeCache } from '../../../cf-lib/cache';
+
+const SPONSORS_CACHE_CONTROL = 'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400';
 
 export interface SponsorRow {
   id: string;
@@ -37,6 +41,7 @@ export interface SponsorRow {
 
 export function mapSponsorRow(row: SponsorRow) {
   const safeWebsiteUrl = row.website_url ? sanitizeHttpUrl(row.website_url, 512) || undefined : undefined;
+  const safeImageUrl = row.image_url ? sanitizeImageUrl(row.image_url, 900000) || '' : '';
   return {
     id: row.id,
     name: row.name || 'Sponsor',
@@ -44,7 +49,7 @@ export function mapSponsorRow(row: SponsorRow) {
     ...(row.name_om ? { nameOm: row.name_om } : {}),
     tier: row.tier || 'Official Partner',
     ...(row.tier_am ? { tierAm: row.tier_am } : {}),
-    imageUrl: row.image_url || '',
+    imageUrl: safeImageUrl,
     ...(safeWebsiteUrl ? { websiteUrl: safeWebsiteUrl } : {}),
     ...(row.description ? { description: row.description } : {}),
     ...(row.description_am ? { descriptionAm: row.description_am } : {}),
@@ -110,44 +115,60 @@ export async function onRequestOptions(context: PagesContext) {
 }
 
 export async function onRequestGet(context: PagesContext) {
-  const headers = getPublicCorsHeaders('public, max-age=60, s-maxage=120, stale-while-revalidate=300');
   const db = ensureDb(context.env);
   if (!db) {
     return errorResponse('D1 database binding is unavailable.', 503, getPublicCorsHeaders('no-store'));
   }
 
-  try {
-    const res = await db
-      .prepare(
-        `SELECT id, name, name_am, name_om, tier, tier_am, image_url, website_url,
-                description, description_am, active, display_order, created_at, updated_at
-         FROM sponsors
-         ORDER BY display_order ASC, created_at ASC`
-      )
-      .all<SponsorRow>();
+  const url = new URL(context.request.url);
+  const bypassCache = url.searchParams.get('refresh') === '1';
 
-    const sponsors = (res.results || []).map(mapSponsorRow);
+  const { response } = await withPublicEdgeCache(
+    {
+      request: context.request,
+      cacheControl: SPONSORS_CACHE_CONTROL,
+      bypassCache,
+    },
+    async () => {
+      try {
+        const res = await db
+          .prepare(
+            `SELECT id, name, name_am, name_om, tier, tier_am, image_url, website_url,
+                    description, description_am, active, display_order, created_at, updated_at
+             FROM sponsors
+             ORDER BY display_order ASC, created_at ASC`
+          )
+          .all<SponsorRow>();
 
-    return jsonResponse(
-      {
-        success: true,
-        source: 'cloudflare-d1',
-        count: sponsors.length,
-        sponsors,
-      },
-      200,
-      headers
-    );
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Failed to load sponsors from D1.';
-    return errorResponse(message, 500, getPublicCorsHeaders('no-store'));
-  }
+        const sponsors = (res.results || []).map(mapSponsorRow);
+
+        return jsonResponse(
+          {
+            success: true,
+            source: 'cloudflare-d1',
+            count: sponsors.length,
+            sponsors,
+          },
+          200,
+          getPublicCorsHeaders(SPONSORS_CACHE_CONTROL)
+        );
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : 'Failed to load sponsors from D1.';
+        return errorResponse(message, 500, getPublicCorsHeaders('no-store'));
+      }
+    }
+  );
+
+  return response;
 }
 
 export async function onRequestPost(context: PagesContext) {
   const headers = getAuthenticatedCorsHeaders(context.request, context.env);
   const authResult = await requireAdminAuth(context.request, context.env);
   if (!authResult.ok) return authResult.response;
+
+  const rateLimited = enforceApiRateLimit(context.request, 'sponsors-write', 60, 60_000, headers);
+  if (rateLimited) return rateLimited;
 
   const db = ensureDb(context.env);
   if (!db) {
@@ -156,7 +177,7 @@ export async function onRequestPost(context: PagesContext) {
 
   const parsed = await parseRequestJson<Record<string, unknown>>(context.request);
   if (!parsed.ok) {
-    return errorResponse(parsed.error, 400, headers);
+    return errorResponse(parsed.error, parsed.status, headers);
   }
   const body = parsed.data;
   const timestamp = nowIso();
@@ -216,8 +237,13 @@ export async function onRequestPost(context: PagesContext) {
       );
 
       await executeBatch(db, statements);
+      await invalidateEdgeCachePaths(context.request.url, [
+        '/api/sponsors',
+        ...validList.map((r) => `/api/sponsors/${encodeURIComponent(r.id)}`),
+        '/api/static-data.json',
+      ]);
 
-      return jsonResponse({ success: true, restored: validList.length }, 200, headers);
+      return jsonResponse({ success: true, restored: validList.length, cacheInvalidated: true }, 200, headers);
     }
 
     const validated = validateSponsorPayload(body);
@@ -273,8 +299,14 @@ export async function onRequestPost(context: PagesContext) {
       .bind(r.id)
       .first<SponsorRow>();
 
+    await invalidateEdgeCachePaths(context.request.url, [
+      '/api/sponsors',
+      `/api/sponsors/${encodeURIComponent(r.id)}`,
+      '/api/static-data.json',
+    ]);
+
     return jsonResponse(
-      { success: true, sponsor: saved ? mapSponsorRow(saved) : null },
+      { success: true, cacheInvalidated: true, sponsor: saved ? mapSponsorRow(saved) : null },
       201,
       headers
     );

@@ -12,6 +12,8 @@ import {
   toProxiedBadgeUrl,
 } from './cf-lib/sportsdb';
 import { isAuthorizedClubAdmin, verifyFirebaseIdToken } from './cf-lib/firebaseAuth';
+import { sanitizeImageUrl } from './cf-lib/d1';
+import { checkSlidingRateLimit } from './cf-lib/rateLimit';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -77,6 +79,7 @@ function safeTokenMatch(provided: unknown, expected: string): boolean {
 }
 
 const ALLOWED_CORS_ORIGIN_PATTERNS: RegExp[] = [
+  /^https:\/\/(www\.)?halabacitysc\.com$/i,
   /^https:\/\/([a-z0-9-]+\.)?halaba-fc\.pages\.dev$/i,
   /^https:\/\/halaba-fc\.pages\.dev$/i,
   /^https:\/\/abdmalik0\.github\.io$/i,
@@ -102,6 +105,7 @@ function resolveSafeCallbackBaseUrl(req: Request, port: number): string {
   const rawHost = String(req.get('host') || '').trim();
   const isAllowedHost =
     /^(?:localhost|127\.0\.0\.1)(?::\d{1,5})?$/i.test(rawHost) ||
+    /^(?:www\.)?halabacitysc\.com$/i.test(rawHost) ||
     /^(?:[a-z0-9-]+\.)?halaba-fc\.pages\.dev$/i.test(rawHost) ||
     /^ais-(?:dev|pre)-[a-z0-9-]+\.[a-z0-9-]+\.run\.app$/i.test(rawHost);
 
@@ -112,6 +116,23 @@ function resolveSafeCallbackBaseUrl(req: Request, port: number): string {
   const isLocal = /^(?:localhost|127\.0\.0\.1)/i.test(rawHost);
   const proto = isLocal && req.headers['x-forwarded-proto'] !== 'https' ? 'http' : 'https';
   return `${proto}://${rawHost}`;
+}
+
+function createExpressRateLimiter(scope: string, maxRequests: number, windowMs: number) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    const rawForwarded = String(req.headers['x-forwarded-for'] || '');
+    const clientIp = rawForwarded.split(',')[0]?.trim() || req.ip || 'local';
+    const result = checkSlidingRateLimit(`express:${scope}:${clientIp}`, maxRequests, windowMs);
+    if (!result.allowed) {
+      res.setHeader('Retry-After', String(result.retryAfterSeconds));
+      return res.status(429).json({
+        success: false,
+        error: 'Too many requests. Please try again in a moment.',
+        retryAfterSeconds: result.retryAfterSeconds,
+      });
+    }
+    return next();
+  };
 }
 
 async function isAdminBearerRequest(req: Request): Promise<{ ok: boolean; status: number; error?: string }> {
@@ -174,6 +195,17 @@ async function startServer() {
   const PORT = cliPort || (process.env.PORT ? parseInt(process.env.PORT, 10) : 3000);
   const HOST = cliHost || process.env.HOST || '0.0.0.0';
 
+  app.disable('x-powered-by');
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(self)');
+    if (req.secure || req.headers['x-forwarded-proto'] === 'https') {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
+    next();
+  });
+
   app.use(
     cors({
       origin(origin, callback) {
@@ -186,8 +218,11 @@ async function startServer() {
       credentials: true,
     })
   );
-  app.use(express.json({ limit: '10mb' }));
-  app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+  app.use(express.json({ limit: '2mb' }));
+  app.use(express.urlencoded({ extended: true, limit: '2mb' }));
+
+  const paymentRateLimit = createExpressRateLimiter('payment', 30, 60_000);
+  const publicProxyRateLimit = createExpressRateLimiter('proxy', 120, 60_000);
 
   // Serve static assets from public folder under root and subpaths
   app.use(express.static(path.join(__dirname, 'public')));
@@ -322,7 +357,7 @@ async function startServer() {
    * Initializes a Chapa transaction for membership, jersey shop checkout, or supporter donation.
    * Explicitly passes the dynamic amount directly into Chapa's payload.
    */
-  app.post('/api/initialize-payment', async (req: Request, res: Response) => {
+  app.post('/api/initialize-payment', paymentRateLimit, async (req: Request, res: Response) => {
     try {
       const {
         amount,
@@ -355,6 +390,14 @@ async function startServer() {
         return res.status(400).json({
           success: false,
           error: 'Full name and phone number are required.',
+        });
+      }
+
+      const safePhotoUrl = photoUrl ? sanitizeImageUrl(photoUrl, 900000) : '';
+      if (photoUrl && safePhotoUrl === null) {
+        return res.status(400).json({
+          success: false,
+          error: 'Invalid member photo format.',
         });
       }
 
@@ -469,16 +512,16 @@ async function startServer() {
         amount: String(numericAmount),
         tier: tier || 'STANDARD',
         type,
-        fullName: fullName.trim(),
-        firstName,
-        lastName,
-        email: userEmail,
-        phone: cleanPhone,
-        cityOrRegion: cityOrRegion || shopOrderDetails?.city || 'Halaba',
-        dateOfBirth: dateOfBirth || '',
-        gender: gender || '',
-        preferredLanguage: preferredLanguage || 'en',
-        photoUrl: photoUrl || '',
+        fullName: fullName.trim().slice(0, 160),
+        firstName: firstName.slice(0, 80),
+        lastName: lastName.slice(0, 80),
+        email: userEmail.slice(0, 160),
+        phone: cleanPhone.slice(0, 32),
+        cityOrRegion: String(cityOrRegion || shopOrderDetails?.city || 'Halaba').slice(0, 120),
+        dateOfBirth: typeof dateOfBirth === 'string' ? dateOfBirth.slice(0, 32) : '',
+        gender: typeof gender === 'string' ? gender.slice(0, 32) : '',
+        preferredLanguage: typeof preferredLanguage === 'string' ? preferredLanguage.slice(0, 16) : 'en',
+        photoUrl: safePhotoUrl || '',
         shopOrderDetails,
         donationDetails,
         status: 'PENDING',
@@ -666,12 +709,12 @@ async function startServer() {
     });
   };
 
-  app.get('/api/verify-payment/:tx_ref', async (req: Request, res: Response) => {
+  app.get('/api/verify-payment/:tx_ref', paymentRateLimit, async (req: Request, res: Response) => {
     const txRef = Array.isArray(req.params.tx_ref) ? req.params.tx_ref[0] : req.params.tx_ref;
     await handleVerify(txRef || '', req, res);
   });
 
-  app.post('/api/verify-payment', async (req: Request, res: Response) => {
+  app.post('/api/verify-payment', paymentRateLimit, async (req: Request, res: Response) => {
     const txRef = typeof req.body?.tx_ref === 'string' ? req.body.tx_ref : '';
     await handleVerify(txRef, req, res);
   });
@@ -680,7 +723,7 @@ async function startServer() {
    * POST /api/complete-sandbox-payment
    * Simulates successful payment completion ONLY for sandbox/test sessions with matching verify_token
    */
-  app.post('/api/complete-sandbox-payment', (req: Request, res: Response) => {
+  app.post('/api/complete-sandbox-payment', paymentRateLimit, (req: Request, res: Response) => {
     if (isChapaConfigured) {
       return res.status(403).json({
         success: false,
@@ -871,7 +914,7 @@ async function startServer() {
    * Same-origin allowlisted proxy for club crest images and server-side badge lookups.
    */
   const BADGE_FILE_REGEX = /^[A-Za-z0-9_-]{1,120}\.(?:png|jpe?g|webp)$/i;
-  app.get('/api/club-badge', async (req: Request, res: Response) => {
+  app.get('/api/club-badge', publicProxyRateLimit, async (req: Request, res: Response) => {
     const badgeFile = typeof req.query.b === 'string' ? req.query.b.trim() : '';
     const teamQuery = typeof req.query.team === 'string' ? req.query.team.trim() : '';
     const teamIdParam = typeof req.query.id === 'string' ? req.query.id.trim() : '';
@@ -1018,8 +1061,8 @@ async function startServer() {
       });
     }
   };
-  app.get('/api/standings/live', handleStandingsLive);
-  app.get('/api/standings/sportsdb', handleStandingsLive);
+  app.get('/api/standings/live', publicProxyRateLimit, handleStandingsLive);
+  app.get('/api/standings/sportsdb', publicProxyRateLimit, handleStandingsLive);
 
   // In-memory cache for Halaba City fixtures from live league feed
   let cachedHalabaFixtures: any[] | null = null;
@@ -1495,8 +1538,8 @@ async function startServer() {
       });
     }
   };
-  app.get('/api/fixtures/live', handleFixturesLive);
-  app.get('/api/fixtures/sportsdb', handleFixturesLive);
+  app.get('/api/fixtures/live', publicProxyRateLimit, handleFixturesLive);
+  app.get('/api/fixtures/sportsdb', publicProxyRateLimit, handleFixturesLive);
 
   // Vite Integration
   const isProduction = process.env.NODE_ENV === 'production';

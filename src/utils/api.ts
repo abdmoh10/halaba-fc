@@ -65,6 +65,8 @@ export interface ApiFetchResult<T> {
   ok: boolean;
   status: number;
   data: T | null;
+  etag?: string;
+  notModified?: boolean;
   error?: string;
   isHtmlFallback?: boolean;
   isNetworkError?: boolean;
@@ -146,10 +148,22 @@ export async function apiFetchJson<T = Record<string, unknown>>(
 
     const method = (init.method || 'GET').toUpperCase();
     const res = await fetch(url, {
-      cache: init.cache ?? (method === 'GET' ? 'no-cache' : 'no-store'),
+      cache: init.cache ?? (method === 'GET' ? 'default' : 'no-store'),
       ...init,
       headers,
     });
+
+    const etag = res.headers.get('ETag') || undefined;
+
+    if (res.status === 304) {
+      return {
+        ok: true,
+        status: 304,
+        notModified: true,
+        data: null,
+        etag,
+      };
+    }
 
     const contentType = (res.headers.get('content-type') || '').toLowerCase();
 
@@ -159,6 +173,7 @@ export async function apiFetchJson<T = Record<string, unknown>>(
         ok: false,
         status: res.status,
         data: null,
+        etag,
         error: `Non-JSON response (${res.status}) from ${path}`,
         isHtmlFallback: contentType.includes('text/html') || res.status === 200 || res.status === 404,
         isServiceLimited: true,
@@ -174,6 +189,7 @@ export async function apiFetchJson<T = Record<string, unknown>>(
         ok: false,
         status: res.status,
         data: null,
+        etag,
         error: 'Invalid JSON response payload.',
         isServiceLimited: true,
         errorKind: 'invalid_json',
@@ -189,6 +205,7 @@ export async function apiFetchJson<T = Record<string, unknown>>(
         ok: false,
         status: res.status,
         data: parsed as T,
+        etag,
         error: serverErr,
         isServiceLimited: isQuotaOrServiceLimitError(res.status, serverErr),
         errorKind: 'http',
@@ -199,6 +216,7 @@ export async function apiFetchJson<T = Record<string, unknown>>(
       ok: true,
       status: res.status,
       data: parsed as T,
+      etag,
     };
   } catch (err: any) {
     const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;

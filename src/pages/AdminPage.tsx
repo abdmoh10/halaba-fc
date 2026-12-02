@@ -56,6 +56,36 @@ import {
 } from 'lucide-react';
 import { SponsorManager } from '../components/admin/SponsorManager';
 import { getSafeImageUrl } from '../utils/url';
+import { ACCEPT_RASTER_IMAGES, validateAndProcessImageFile } from '../utils/fileUpload';
+
+const LOGIN_GUARD_STORAGE_KEY = 'halaba_admin_login_guard_v1';
+
+interface LoginGuardState {
+  failures: number;
+  lockUntil: number;
+}
+
+function readLoginGuardState(): LoginGuardState {
+  try {
+    const raw = sessionStorage.getItem(LOGIN_GUARD_STORAGE_KEY);
+    if (!raw) return { failures: 0, lockUntil: 0 };
+    const parsed = JSON.parse(raw) as Partial<LoginGuardState>;
+    return {
+      failures: typeof parsed.failures === 'number' && parsed.failures >= 0 ? parsed.failures : 0,
+      lockUntil: typeof parsed.lockUntil === 'number' && parsed.lockUntil >= 0 ? parsed.lockUntil : 0,
+    };
+  } catch {
+    return { failures: 0, lockUntil: 0 };
+  }
+}
+
+function writeLoginGuardState(next: LoginGuardState): void {
+  try {
+    sessionStorage.setItem(LOGIN_GUARD_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage errors in restricted webviews
+  }
+}
 
 export const AdminPage: React.FC = () => {
   const {
@@ -122,12 +152,36 @@ export const AdminPage: React.FC = () => {
     sponsors,
   } = useClub();
 
-  // Strict Firebase Admin Login form state
+  // Strict Firebase Admin Login form state with progressive brute-force cooldown
   const [emailInput, setEmailInput] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
   const [loginError, setLoginError] = useState<string | null>(null);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [loginLockUntil, setLoginLockUntil] = useState<number>(() => readLoginGuardState().lockUntil);
+  const [loginLockRemainingSec, setLoginLockRemainingSec] = useState<number>(() => {
+    const remainingMs = readLoginGuardState().lockUntil - Date.now();
+    return remainingMs > 0 ? Math.ceil(remainingMs / 1000) : 0;
+  });
+
+  useEffect(() => {
+    if (!loginLockUntil || loginLockUntil <= Date.now()) {
+      setLoginLockRemainingSec(0);
+      return;
+    }
+    const updateTick = () => {
+      const remainingMs = loginLockUntil - Date.now();
+      if (remainingMs <= 0) {
+        setLoginLockRemainingSec(0);
+        setLoginLockUntil(0);
+      } else {
+        setLoginLockRemainingSec(Math.ceil(remainingMs / 1000));
+      }
+    };
+    updateTick();
+    const timerId = window.setInterval(updateTick, 1000);
+    return () => window.clearInterval(timerId);
+  }, [loginLockUntil]);
 
   // Active admin tab
   const [adminTab, setAdminTab] = useState<
@@ -294,59 +348,22 @@ export const AdminPage: React.FC = () => {
     }
   };
 
-  // Compress & resize uploaded image to prevent exceeding browser storage quotas
-  const processImageFileToDataUrl = (file: File, maxDim = 1200): Promise<string> => {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = (readerEvent) => {
-        const img = new Image();
-        img.onload = () => {
-          let { width, height } = img;
-          if (width > maxDim || height > maxDim) {
-            if (width > height) {
-              height = Math.round((height * maxDim) / width);
-              width = maxDim;
-            } else {
-              width = Math.round((width * maxDim) / height);
-              height = maxDim;
-            }
-          }
-          const canvas = document.createElement('canvas');
-          canvas.width = width;
-          canvas.height = height;
-          const ctx = canvas.getContext('2d');
-          if (!ctx) {
-            resolve(readerEvent.target?.result as string);
-            return;
-          }
-          ctx.drawImage(img, 0, 0, width, height);
-          const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.88);
-          resolve(compressedDataUrl);
-        };
-        img.onerror = () => resolve(readerEvent.target?.result as string);
-        img.src = readerEvent.target?.result as string;
-      };
-      reader.onerror = reject;
-      reader.readAsDataURL(file);
-    });
-  };
-
   const handleShopImageFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
-      if (file.size > 15 * 1024 * 1024) {
-        setShopUploadError('File size exceeds 15MB limit. Please select a smaller photo file.');
-        return;
-      }
       setShopUploadError(null);
       setIsShopUploading(true);
       try {
-        const dataUrl = await processImageFileToDataUrl(file);
+        const dataUrl = await validateAndProcessImageFile(file, {
+          maxBytes: 15 * 1024 * 1024,
+          maxDim: 1200,
+        });
         setShopImageUrl(dataUrl);
-      } catch {
-        setShopUploadError('Failed to read image file. Please try another image.');
+      } catch (err: any) {
+        setShopUploadError(err?.message || 'Failed to read image file. Please try another image.');
       } finally {
         setIsShopUploading(false);
+        e.target.value = '';
       }
     }
   };
@@ -355,17 +372,16 @@ export const AdminPage: React.FC = () => {
     e.preventDefault();
     const file = e.dataTransfer.files?.[0];
     if (file) {
-      if (file.size > 15 * 1024 * 1024) {
-        setShopUploadError('File size exceeds 15MB limit. Please select a smaller photo file.');
-        return;
-      }
       setShopUploadError(null);
       setIsShopUploading(true);
       try {
-        const dataUrl = await processImageFileToDataUrl(file);
+        const dataUrl = await validateAndProcessImageFile(file, {
+          maxBytes: 15 * 1024 * 1024,
+          maxDim: 1200,
+        });
         setShopImageUrl(dataUrl);
-      } catch {
-        setShopUploadError('Failed to read image file. Please try another image.');
+      } catch (err: any) {
+        setShopUploadError(err?.message || 'Failed to read image file. Please try another image.');
       } finally {
         setIsShopUploading(false);
       }
@@ -392,21 +408,38 @@ export const AdminPage: React.FC = () => {
   const [newsUploadError, setNewsUploadError] = useState<string | null>(null);
   const [isConfirmResetOpen, setIsConfirmResetOpen] = useState(false);
 
-  const handleImageFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImageFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
-      if (file.size > 5 * 1024 * 1024) {
-        setNewsUploadError('File size exceeds 5MB limit. Please select a smaller photo file.');
-        return;
-      }
       setNewsUploadError(null);
-      const reader = new FileReader();
-      reader.onload = (loadEvent) => {
-        if (loadEvent.target?.result) {
-          setNewsImageUrl(loadEvent.target.result as string);
-        }
-      };
-      reader.readAsDataURL(file);
+      try {
+        const dataUrl = await validateAndProcessImageFile(file, {
+          maxBytes: 5 * 1024 * 1024,
+          maxDim: 1200,
+        });
+        setNewsImageUrl(dataUrl);
+      } catch (err: any) {
+        setNewsUploadError(err?.message || 'Failed to read image file. Please select a PNG, JPG, WEBP, or GIF.');
+      } finally {
+        e.target.value = '';
+      }
+    }
+  };
+
+  const handleNewsImageDrop = async (e: React.DragEvent<HTMLLabelElement>) => {
+    e.preventDefault();
+    const file = e.dataTransfer.files?.[0];
+    if (file) {
+      setNewsUploadError(null);
+      try {
+        const dataUrl = await validateAndProcessImageFile(file, {
+          maxBytes: 5 * 1024 * 1024,
+          maxDim: 1200,
+        });
+        setNewsImageUrl(dataUrl);
+      } catch (err: any) {
+        setNewsUploadError(err?.message || 'Failed to read image file. Please select a PNG, JPG, WEBP, or GIF.');
+      }
     }
   };
 
@@ -428,10 +461,18 @@ export const AdminPage: React.FC = () => {
   const [newPlayerNumber, setNewPlayerNumber] = useState(10);
   const [newPlayerPos, setNewPlayerPos] = useState<'Goalkeeper' | 'Defender' | 'Midfielder' | 'Forward'>('Midfielder');
 
-  // Firebase Authentication Login Handler
+  // Firebase Authentication Login Handler with progressive failed-attempt cooldown
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError(null);
+
+    const guard = readLoginGuardState();
+    if (guard.lockUntil > Date.now()) {
+      const waitSec = Math.ceil((guard.lockUntil - Date.now()) / 1000);
+      setLoginLockUntil(guard.lockUntil);
+      setLoginError(`Too many failed sign-in attempts. Please wait ${waitSec}s before trying again.`);
+      return;
+    }
 
     if (!emailInput.trim() || !passwordInput) {
       setLoginError('Please enter both your administrator email and password.');
@@ -442,12 +483,33 @@ export const AdminPage: React.FC = () => {
     try {
       const res = await loginAdmin(emailInput.trim(), passwordInput);
       if (!res.success) {
-        setLoginError(res.error || 'Invalid email or password.');
+        const nextFailures = guard.failures + 1;
+        const cooldownMs = nextFailures >= 6 ? 60_000 : nextFailures === 5 ? 30_000 : 0;
+        const nextLockUntil = cooldownMs > 0 ? Date.now() + cooldownMs : 0;
+        writeLoginGuardState({ failures: nextFailures, lockUntil: nextLockUntil });
+        if (nextLockUntil > 0) {
+          setLoginLockUntil(nextLockUntil);
+          setLoginError(
+            `${res.error || 'Invalid email or password.'} Too many failed attempts — please wait ${Math.ceil(cooldownMs / 1000)}s.`
+          );
+        } else {
+          setLoginError(res.error || 'Invalid email or password.');
+        }
       } else {
+        writeLoginGuardState({ failures: 0, lockUntil: 0 });
+        setLoginLockUntil(0);
+        setLoginLockRemainingSec(0);
         setLoginError(null);
         setPasswordInput('');
       }
     } catch (err: any) {
+      const nextFailures = guard.failures + 1;
+      const cooldownMs = nextFailures >= 6 ? 60_000 : nextFailures === 5 ? 30_000 : 0;
+      const nextLockUntil = cooldownMs > 0 ? Date.now() + cooldownMs : 0;
+      writeLoginGuardState({ failures: nextFailures, lockUntil: nextLockUntil });
+      if (nextLockUntil > 0) {
+        setLoginLockUntil(nextLockUntil);
+      }
       setLoginError(err?.message || 'Authentication error. Please check your credentials.');
     } finally {
       setIsLoggingIn(false);
@@ -932,7 +994,7 @@ export const AdminPage: React.FC = () => {
 
             <button
               type="submit"
-              disabled={isLoggingIn}
+              disabled={isLoggingIn || loginLockRemainingSec > 0}
               className="w-full py-3 rounded-xl bg-red-600 hover:bg-red-500 text-white font-bold text-sm uppercase tracking-wider font-sports shadow-lg transition-all flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
               style={{
                 backgroundColor: '#dc2626',
@@ -944,6 +1006,15 @@ export const AdminPage: React.FC = () => {
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
                   <span>{language === 'am' ? 'በፈርቤዝ በመግባት ላይ...' : 'Signing In with Firebase...'}</span>
+                </>
+              ) : loginLockRemainingSec > 0 ? (
+                <>
+                  <Clock className="w-4 h-4" />
+                  <span>
+                    {language === 'am'
+                      ? `እባክዎ ${loginLockRemainingSec} ሰከንድ ይጠብቁ`
+                      : `Wait ${loginLockRemainingSec}s before retrying`}
+                  </span>
                 </>
               ) : (
                 <>
@@ -1480,7 +1551,10 @@ export const AdminPage: React.FC = () => {
                     >
                       <div className="flex gap-3">
                         <img
-                          src={item.imageUrl}
+                          src={
+                            getSafeImageUrl(item.imageUrl) ||
+                            'https://images.unsplash.com/photo-1577212017184-80cc0da11082?auto=format&fit=crop&w=800&q=80'
+                          }
                           alt={name}
                           className="w-20 h-20 object-cover rounded-xl bg-neutral-900 border border-neutral-800 shrink-0"
                           onError={(e) => {
@@ -1737,8 +1811,11 @@ export const AdminPage: React.FC = () => {
               >
                 <div className="flex items-center gap-3">
                   <img
-                    src={item.imageUrl}
+                    src={getSafeImageUrl(item.imageUrl) || ClubImages.matchAction}
                     alt=""
+                    onError={(e) => {
+                      (e.currentTarget as HTMLImageElement).src = ClubImages.matchAction;
+                    }}
                     className="w-16 h-12 object-cover rounded-lg shrink-0 border border-neutral-800"
                   />
                   <div>
@@ -2989,7 +3066,7 @@ export const AdminPage: React.FC = () => {
                           <input
                             id="news-image-unified-file-input"
                             type="file"
-                            accept="image/*"
+                            accept={ACCEPT_RASTER_IMAGES}
                             onChange={handleImageFileUpload}
                             className="hidden"
                           />
@@ -3011,24 +3088,7 @@ export const AdminPage: React.FC = () => {
                       <label
                         htmlFor="news-image-unified-file-input"
                         onDragOver={(e) => e.preventDefault()}
-                        onDrop={(e) => {
-                          e.preventDefault();
-                          const file = e.dataTransfer.files?.[0];
-                          if (file) {
-                            if (file.size > 5 * 1024 * 1024) {
-                              setNewsUploadError('File size exceeds 5MB limit. Please select a smaller photo file.');
-                              return;
-                            }
-                            setNewsUploadError(null);
-                            const reader = new FileReader();
-                            reader.onload = (loadEv) => {
-                              if (loadEv.target?.result) {
-                                setNewsImageUrl(loadEv.target.result as string);
-                              }
-                            };
-                            reader.readAsDataURL(file);
-                          }
-                        }}
+                        onDrop={handleNewsImageDrop}
                         className="py-1.5 px-3 rounded-lg border border-dashed border-neutral-800 hover:border-neutral-700 bg-neutral-950/70 hover:bg-neutral-950 text-neutral-400 text-xxs flex items-center justify-between cursor-pointer transition-colors"
                       >
                         <span className="flex items-center gap-1.5">
@@ -3439,7 +3499,7 @@ export const AdminPage: React.FC = () => {
                     <input
                       id="shop-image-file-input"
                       type="file"
-                      accept="image/*"
+                      accept={ACCEPT_RASTER_IMAGES}
                       onChange={handleShopImageFileUpload}
                       className="hidden"
                     />

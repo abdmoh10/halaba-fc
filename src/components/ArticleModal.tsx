@@ -3,6 +3,7 @@ import { NewsArticle } from '../types';
 import { useClub } from '../context/ClubContext';
 import { X, Calendar, Clock, User, Share2, Tag } from 'lucide-react';
 import { getLocalizedCategory } from '../utils/localization';
+import { getSafeImageUrl } from '../utils/url';
 
 interface ArticleModalProps {
   article: NewsArticle | null;
@@ -11,12 +12,13 @@ interface ArticleModalProps {
 
 export const ArticleModal: React.FC<ArticleModalProps> = ({ article, onClose }) => {
   const { language, t } = useClub();
+  const [copied, setCopied] = useState(false);
 
   if (!article) return null;
 
-  const [copied, setCopied] = useState(false);
   const title = article.title[language] || article.title.en;
   const content = article.content[language] || article.content.en;
+  const safeArticleImage = getSafeImageUrl(article.imageUrl);
 
   const handleShare = () => {
     if (navigator.share) {
@@ -69,10 +71,10 @@ export const ArticleModal: React.FC<ArticleModalProps> = ({ article, onClose }) 
         {/* Article Body */}
         <div className="p-6 overflow-y-auto space-y-6">
           {/* Article Image Banner */}
-          {article.imageUrl && (
+          {safeArticleImage && (
             <div className="relative rounded-xl overflow-hidden aspect-video max-h-72 w-full border border-neutral-800">
               <img
-                src={article.imageUrl}
+                src={safeArticleImage}
                 alt={title}
                 onError={(e) => {
                   (e.currentTarget as HTMLImageElement).src = '/assets/images/halaba_match_action_1792217992379.webp';

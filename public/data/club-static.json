@@ -1,0 +1,447 @@
+{
+  "schemaVersion": 1,
+  "clubInfo": {
+    "name": "HALABA City FC",
+    "shortName": "HALABA FC",
+    "nickname": {
+      "en": "Berberewochu (The Chilies)",
+      "am": "በርበሬዎቹ",
+      "om": "Berberewochu (Mimmi’oowwan)"
+    },
+    "founded": 1966,
+    "stadium": {
+      "name": "Halaba Stadium",
+      "capacity": "15,000 Seats",
+      "city": "Halaba Kulito",
+      "region": "Central Ethiopia Regional State",
+      "surface": "Natural Grass"
+    },
+    "colors": {
+      "primary": "#c80815",
+      "secondary": "#056b2b",
+      "accent": "#f5b800"
+    },
+    "contact": {
+      "address": "Halaba Stadium Sports Complex, Main Boulevard, Halaba Kulito, Ethiopia",
+      "phone": "+251 46 226 0192 / +251 91 688 4422",
+      "email": "info@halabacityfc.et",
+      "mediaEmail": "press@halabacityfc.et",
+      "ticketOffice": "tickets@halabacityfc.et",
+      "hours": "Monday – Friday: 8:30 AM – 5:30 PM (Matchdays: 7:00 AM – 7:00 PM)"
+    },
+    "socials": {
+      "facebook": "https://facebook.com/halabacityfc.official",
+      "telegram": "https://t.me/halabacityfc",
+      "youtube": "https://youtube.com/@halabacityfc",
+      "twitter": "https://x.com/halabacityfc"
+    }
+  },
+  "players": [
+    {
+      "id": "p-gk-38",
+      "number": 38,
+      "name": "Rayan Obin",
+      "position": "Goalkeeper",
+      "nationality": "Ivorian",
+      "birthYear": 2001,
+      "appearances": 18,
+      "goals": 0
+    },
+    {
+      "id": "p-gk-22",
+      "number": 22,
+      "name": "Abatu Jarso",
+      "position": "Goalkeeper",
+      "nationality": "Ethiopian",
+      "birthYear": 2000,
+      "appearances": 24,
+      "goals": 0
+    },
+    {
+      "id": "p-gk-1",
+      "number": 1,
+      "name": "Ezedin Masresha",
+      "position": "Goalkeeper",
+      "nationality": "Ethiopian",
+      "birthYear": 2003,
+      "appearances": 9,
+      "goals": 0
+    },
+    {
+      "id": "p-df-20",
+      "number": 20,
+      "name": "Kaleb Amankuah",
+      "position": "Defender",
+      "nationality": "Ghanaian",
+      "birthYear": 1998,
+      "appearances": 35,
+      "goals": 2
+    },
+    {
+      "id": "p-df-34",
+      "number": 34,
+      "name": "Nesredin Haylu",
+      "position": "Defender",
+      "nationality": "Ethiopian",
+      "birthYear": 2001,
+      "appearances": 27,
+      "goals": 1
+    },
+    {
+      "id": "p-df-12",
+      "number": 12,
+      "name": "Yared Mohammed",
+      "position": "Defender",
+      "nationality": "Ethiopian",
+      "birthYear": 2000,
+      "appearances": 22,
+      "goals": 0
+    },
+    {
+      "id": "p-df-16",
+      "number": 16,
+      "name": "Kirubel Wendimu",
+      "position": "Defender",
+      "nationality": "Ethiopian",
+      "birthYear": 2002,
+      "appearances": 19,
+      "goals": 1
+    },
+    {
+      "id": "p-df-8",
+      "number": 8,
+      "name": "Tsegab Yohans",
+      "position": "Defender",
+      "nationality": "Ethiopian",
+      "birthYear": 1999,
+      "appearances": 40,
+      "goals": 3
+    },
+    {
+      "id": "p-df-15",
+      "number": 15,
+      "name": "Kirubel Fikremarkos",
+      "position": "Defender",
+      "nationality": "Ethiopian",
+      "birthYear": 2002,
+      "appearances": 17,
+      "goals": 0
+    },
+    {
+      "id": "p-df-2",
+      "number": 2,
+      "name": "Abdulkerim Rameto",
+      "position": "Defender",
+      "nationality": "Ethiopian",
+      "birthYear": 2003,
+      "appearances": 15,
+      "goals": 0
+    },
+    {
+      "id": "p-df-13",
+      "number": 13,
+      "name": "Jilalu Muhdin",
+      "position": "Defender",
+      "nationality": "Ethiopian",
+      "birthYear": 2001,
+      "appearances": 26,
+      "goals": 1
+    },
+    {
+      "id": "p-df-3",
+      "number": 3,
+      "name": "Chernet Dembushe",
+      "position": "Defender",
+      "nationality": "Ethiopian",
+      "birthYear": 2000,
+      "appearances": 28,
+      "goals": 0
+    },
+    {
+      "id": "p-df-29",
+      "number": 29,
+      "name": "Hayder Shukr",
+      "position": "Defender",
+      "nationality": "Ethiopian",
+      "birthYear": 2004,
+      "appearances": 12,
+      "goals": 0
+    },
+    {
+      "id": "p-mf-6",
+      "number": 6,
+      "name": "Samba Seck",
+      "position": "Midfielder",
+      "nationality": "Senegalese",
+      "birthYear": 1999,
+      "appearances": 33,
+      "goals": 4
+    },
+    {
+      "id": "p-mf-10",
+      "number": 10,
+      "name": "Firew Solomon",
+      "position": "Midfielder",
+      "nationality": "Ethiopian",
+      "birthYear": 1998,
+      "appearances": 58,
+      "goals": 11,
+      "isCaptain": true
+    },
+    {
+      "id": "p-mf-4",
+      "number": 4,
+      "name": "Seid Girma",
+      "position": "Midfielder",
+      "nationality": "Ethiopian",
+      "birthYear": 2001,
+      "appearances": 31,
+      "goals": 3
+    },
+    {
+      "id": "p-mf-17",
+      "number": 17,
+      "name": "Husam Selman",
+      "position": "Midfielder",
+      "nationality": "Ethiopian",
+      "birthYear": 2002,
+      "appearances": 25,
+      "goals": 2
+    },
+    {
+      "id": "p-mf-41",
+      "number": 41,
+      "name": "Biniyam Deginet",
+      "position": "Midfielder",
+      "nationality": "Ethiopian",
+      "birthYear": 2003,
+      "appearances": 16,
+      "goals": 1
+    },
+    {
+      "id": "p-mf-18",
+      "number": 18,
+      "name": "Fasil Abebayehu",
+      "position": "Midfielder",
+      "nationality": "Ethiopian",
+      "birthYear": 2000,
+      "appearances": 29,
+      "goals": 3
+    },
+    {
+      "id": "p-mf-21",
+      "number": 21,
+      "name": "Behaylu Girma",
+      "position": "Midfielder",
+      "nationality": "Ethiopian",
+      "birthYear": 2002,
+      "appearances": 20,
+      "goals": 2
+    },
+    {
+      "id": "p-fw-19",
+      "number": 19,
+      "name": "Shimekt Gugsa",
+      "position": "Forward",
+      "nationality": "Ethiopian",
+      "birthYear": 1997,
+      "appearances": 46,
+      "goals": 14
+    },
+    {
+      "id": "p-fw-14",
+      "number": 14,
+      "name": "Yonatan Haylu",
+      "position": "Forward",
+      "nationality": "Ethiopian",
+      "birthYear": 2001,
+      "appearances": 32,
+      "goals": 8
+    },
+    {
+      "id": "p-fw-23",
+      "number": 23,
+      "name": "Konkoni Hafz",
+      "position": "Forward",
+      "nationality": "Ghanaian",
+      "birthYear": 2000,
+      "appearances": 24,
+      "goals": 9
+    },
+    {
+      "id": "p-fw-77",
+      "number": 77,
+      "name": "Abush Derbe",
+      "position": "Forward",
+      "nationality": "Ethiopian",
+      "birthYear": 2003,
+      "appearances": 18,
+      "goals": 5
+    },
+    {
+      "id": "p-fw-97",
+      "number": 97,
+      "name": "Fiseha Tomas",
+      "position": "Forward",
+      "nationality": "Ethiopian",
+      "birthYear": 2002,
+      "appearances": 21,
+      "goals": 6
+    },
+    {
+      "id": "p-fw-28",
+      "number": 28,
+      "name": "Siraj Kedir",
+      "position": "Forward",
+      "nationality": "Ethiopian",
+      "birthYear": 2001,
+      "appearances": 27,
+      "goals": 7
+    },
+    {
+      "id": "p-fw-7",
+      "number": 7,
+      "name": "Tsega Derbe",
+      "position": "Forward",
+      "nationality": "Ethiopian",
+      "birthYear": 2000,
+      "appearances": 36,
+      "goals": 12
+    },
+    {
+      "id": "p-fw-11",
+      "number": 11,
+      "name": "Israel Shegole",
+      "position": "Forward",
+      "nationality": "Ethiopian",
+      "birthYear": 2002,
+      "appearances": 23,
+      "goals": 5
+    },
+    {
+      "id": "p-fw-9",
+      "number": 9,
+      "name": "Natinael Solomon",
+      "position": "Forward",
+      "nationality": "Ethiopian",
+      "birthYear": 1999,
+      "appearances": 41,
+      "goals": 15
+    },
+    {
+      "id": "p-fw-37",
+      "number": 37,
+      "name": "Abdulkerim Kelifa",
+      "position": "Forward",
+      "nationality": "Ethiopian",
+      "birthYear": 2004,
+      "appearances": 14,
+      "goals": 4
+    }
+  ],
+  "staff": [
+    {
+      "id": "s1",
+      "name": "Dr. Kassim Ahmed",
+      "role": "Club President",
+      "department": "Management",
+      "nationality": "Ethiopian"
+    },
+    {
+      "id": "s2",
+      "name": "Solomon Kebede",
+      "role": "Head Coach",
+      "department": "Coaching",
+      "nationality": "Ethiopian"
+    },
+    {
+      "id": "s3",
+      "name": "Getachew Dinberu",
+      "role": "Assistant Coach",
+      "department": "Coaching",
+      "nationality": "Ethiopian"
+    },
+    {
+      "id": "s4",
+      "name": "Worku Mengistu",
+      "role": "Goalkeeping Coach",
+      "department": "Coaching",
+      "nationality": "Ethiopian"
+    },
+    {
+      "id": "s5",
+      "name": "Dr. Nahom Tsegaye",
+      "role": "Chief Medical Officer & Physiotherapist",
+      "department": "Medical",
+      "nationality": "Ethiopian"
+    },
+    {
+      "id": "s6",
+      "name": "Melaku Belachew",
+      "role": "Academy Director & Youth Scout",
+      "department": "Coaching",
+      "nationality": "Ethiopian"
+    }
+  ],
+  "sponsors": [
+    {
+      "id": "sponsor-netvibe",
+      "name": "NetVibe Digital Solutions",
+      "nameAm": "ኔትቫይብ ዲጂታል ሶሉሽንስ",
+      "nameOm": "NetVibe Furmaata Dijitaalaa",
+      "tier": "Technology Partner & App Developer",
+      "tierAm": "ኦፊሴላዊ የቴክኖሎጂ አጋር እና የመተግበሪያ አበልፃጊ",
+      "imageUrl": "/assets/aistudio/photo_2026-10-28_11.47.50_335eef24.jpeg",
+      "websiteUrl": "https://netvibesolutions.com",
+      "description": "Ideas • Code • Impact — Proudly architected & developed the official Halaba City FC digital platform & Android app.",
+      "descriptionAm": "ሀሳብ • ኮድ • ተፅዕኖ — የሀላባ ከተማ እግር ኳስ ክለብን ኦፊሴላዊ ድረ-ገጽ እና የሞባይል መተግበሪያ ያበለፀገ ድርጅት።",
+      "active": true,
+      "order": 1
+    },
+    {
+      "id": "sponsor-halaba-union",
+      "name": "Halaba Agricultural & Berbere Union",
+      "nameAm": "የሀላባ በርበሬና ግብርና ህብረት ስራ ማህበር",
+      "nameOm": "Waldaa Hojii Gamtaa Qonnaa fi Mimmi’oo Halabaa",
+      "tier": "Principal Club Partner",
+      "tierAm": "ዋና የክለቡ አጋር",
+      "imageUrl": "https://images.unsplash.com/photo-1596040033229-a9821ebd058d?auto=format&fit=crop&w=1200&q=80",
+      "websiteUrl": "https://halabacity.gov.et",
+      "description": "Pride of Halaba — Cultivating the rich soil of our homeland and powering our champions on the national stage.",
+      "descriptionAm": "የበርበሬ ምድር ኩራት — የሀላባን ለም መሬትና የህዝባችንን ብርታት በመወከል ክለባችንን በታላቅ ኩራት እንደግፋለን።",
+      "active": true,
+      "order": 2
+    },
+    {
+      "id": "sponsor-chapa",
+      "name": "Chapa Financial Technologies",
+      "nameAm": "ቻፓ የፋይናንስ ቴክኖሎጂስ",
+      "nameOm": "Chapa Teeknooloojii Faayinaansii",
+      "tier": "Official Digital Payment Partner",
+      "tierAm": "ኦፊሴላዊ የዲጂታል ክፍያ አጋር",
+      "imageUrl": "https://images.unsplash.com/photo-1559526324-4b87b5e36e44?auto=format&fit=crop&w=1200&q=80",
+      "websiteUrl": "https://chapa.co",
+      "description": "Fast, secure and seamless online payments for Halaba City FC memberships, donations, and official merchandise.",
+      "descriptionAm": "ለክለቡ አባላት ምዝገባ፣ እርዳታና ማሊያ ግዢ ፈጣንና አስተማማኝ የክፍያ አገልግሎት የሚሰጥ የቴክኖሎጂ አጋር።",
+      "active": true,
+      "order": 3
+    },
+    {
+      "id": "sponsor-sports-commission",
+      "name": "Halaba City Sports & Youth Commission",
+      "nameAm": "የሀላባ ከተማ ወጣቶችና ስፖርት ኮሚሽን",
+      "nameOm": "Koomishinii Dargaggootaa fi Ispoortii Magaalaa Halabaa",
+      "tier": "Civic Governing Partner",
+      "tierAm": "ኦፊሴላዊ የመንግስትና ማህበረሰብ አጋር",
+      "imageUrl": "https://images.unsplash.com/photo-1574629810360-7efbbe195018?auto=format&fit=crop&w=1200&q=80",
+      "websiteUrl": "https://halabacity.gov.et",
+      "description": "Building sports infrastructure, nurturing young talents, and uniting the community under one banner.",
+      "descriptionAm": "የስፖርት መሰረተ-ልማቶችን በማስፋፋት፣ ወጣት ተሰጥኦዎችን በማፍራትና ማህበረሰቡን በስፖርት አንድ የሚያደርግ ተቋም።",
+      "active": true,
+      "order": 4
+    }
+  ],
+  "hash": "4932340b4232c1cc",
+  "source": "static-build",
+  "generatedAt": "2026-12-02T20:49:47.015Z"
+}

@@ -283,6 +283,56 @@ function makeMatchSignature(m: Match): string {
   return `${m.date || ''}::${homeKey}::${awayKey}`;
 }
 
+function hasMatchMeaningfulChange(current: Match, next: Match): boolean {
+  if (
+    current.date !== next.date ||
+    current.kickoffTime !== next.kickoffTime ||
+    current.venue !== next.venue ||
+    current.status !== next.status ||
+    (current.round || '') !== (next.round || '') ||
+    current.competition !== next.competition ||
+    current.competitionName !== next.competitionName ||
+    (current.liveMinute ?? null) !== (next.liveMinute ?? null) ||
+    (current.livePeriod || '') !== (next.livePeriod || '') ||
+    (current.summary || '') !== (next.summary || '')
+  ) {
+    return true;
+  }
+
+  const curScoreHome = current.score?.home ?? null;
+  const curScoreAway = current.score?.away ?? null;
+  const nextScoreHome = next.score?.home ?? null;
+  const nextScoreAway = next.score?.away ?? null;
+  if (curScoreHome !== nextScoreHome || curScoreAway !== nextScoreAway) {
+    return true;
+  }
+
+  const curHtHome = current.halftimeScore?.home ?? null;
+  const curHtAway = current.halftimeScore?.away ?? null;
+  const nextHtHome = next.halftimeScore?.home ?? null;
+  const nextHtAway = next.halftimeScore?.away ?? null;
+  if (curHtHome !== nextHtHome || curHtAway !== nextHtAway) {
+    return true;
+  }
+
+  if (
+    normalizeEplTeamId(current.homeTeam?.id, current.homeTeam?.name) !==
+      normalizeEplTeamId(next.homeTeam?.id, next.homeTeam?.name) ||
+    normalizeEplTeamId(current.awayTeam?.id, current.awayTeam?.name) !==
+      normalizeEplTeamId(next.awayTeam?.id, next.awayTeam?.name) ||
+    (current.homeTeam?.name || '') !== (next.homeTeam?.name || '') ||
+    (current.awayTeam?.name || '') !== (next.awayTeam?.name || '')
+  ) {
+    return true;
+  }
+
+  if ((current.scorers?.length || 0) !== (next.scorers?.length || 0)) {
+    return true;
+  }
+
+  return false;
+}
+
 export function mergeMatchesPreservingCustom(
   existingMatches: Match[],
   incomingFixtures: Match[]
@@ -333,7 +383,9 @@ export function mergeMatchesPreservingCustom(
           current.liveEvents && current.liveEvents.length > 0 ? current.liveEvents : incoming.liveEvents,
       };
       merged[existingIdx] = updated;
-      toSync.push(updated);
+      if (hasMatchMeaningfulChange(current, updated)) {
+        toSync.push(updated);
+      }
     } else {
       merged.push(incoming);
       byId.set(incoming.id, merged.length - 1);
@@ -454,7 +506,22 @@ const STORAGE_KEYS = {
   DONATIONS: 'halaba_donations_2026',
   ADMIN_AUTH: 'halaba_admin_auth',
   SPONSORS: 'halaba_sponsors_v2',
+  CACHE_META: 'halaba_cache_meta_v1',
 };
+
+const STATIC_DATA_CLIENT_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours for players, staff, sponsors, club info
+const NEWS_CLIENT_TTL_MS = 5 * 60 * 1000; // 5 minutes for public news
+const FOOTBALL_RESUME_COOLDOWN_MS = 90 * 1000; // 90 seconds between background resume syncs
+const FOOTBALL_LIVE_RESUME_COOLDOWN_MS = 45 * 1000; // 45 seconds when a match is LIVE
+
+interface ClientCacheMeta {
+  staticDataFetchedAt?: number;
+  staticDataEtag?: string;
+  newsFetchedAt?: number;
+  newsEtag?: string;
+  footballFetchedAt?: number;
+  lastSyncIso?: string;
+}
 
 function safeReadStorageJson<T>(key: string, fallback: T): T {
   try {
@@ -472,6 +539,19 @@ function safeWriteStorage(key: string, value: unknown): void {
   } catch {
     // Ignore localStorage quota or restricted storage errors
   }
+}
+
+function readCacheMeta(): ClientCacheMeta {
+  return safeReadStorageJson<ClientCacheMeta>(STORAGE_KEYS.CACHE_META, {});
+}
+
+function updateCacheMeta(patch: Partial<ClientCacheMeta>): ClientCacheMeta {
+  const next: ClientCacheMeta = {
+    ...readCacheMeta(),
+    ...patch,
+  };
+  safeWriteStorage(STORAGE_KEYS.CACHE_META, next);
+  return next;
 }
 
 export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -814,10 +894,6 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, []);
 
-  useEffect(() => {
-    void loadClubSettings();
-  }, [loadClubSettings]);
-
   const updateClubInfo = async (info: ClubInfo): Promise<void> => {
     if (!isAdminLoggedIn) {
       throw new Error('Unauthorized: Administrator privileges required.');
@@ -837,6 +913,7 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const saved = res.ok && res.data?.clubInfo ? res.data.clubInfo : info;
     setD1SyncError(null);
     setClubInfo(saved);
+    updateCacheMeta({ staticDataFetchedAt: Date.now(), staticDataEtag: '' });
     try {
       localStorage.setItem(STORAGE_KEYS.CLUB, JSON.stringify(saved));
     } catch {
@@ -1086,6 +1163,9 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, []);
 
+  const inFlightStandingsScopeRef = useRef<{ key: string; promise: Promise<void> } | null>(null);
+  const lastStandingsFetchRef = useRef<{ key: string; at: number } | null>(null);
+
   const loadStandingsForScope = useCallback(
     async (
       competitionArg?: string,
@@ -1094,73 +1174,103 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
     ): Promise<void> => {
       const competition = competitionArg || standingsScopeRef.current.competition;
       const season = seasonArg || standingsScopeRef.current.season;
-      const includeHistory = includeHistoryArg ?? isAdminLoggedIn;
+      const includeHistory = Boolean((includeHistoryArg ?? isAdminLoggedIn) && adminUser);
+      const scopeKey = `${competition}::${season}`;
+      const dedupeKey = `${scopeKey}::${includeHistory ? '1' : '0'}`;
 
-      const query = new URLSearchParams({
-        competition,
-        season,
-        ...(includeHistory ? { includeHistory: '1' } : {}),
-      });
-
-      const res = await apiFetchJson<{
-        success: boolean;
-        configured?: boolean;
-        competition?: string;
-        season?: string;
-        updateMode?: StandingsUpdateMode;
-        standings?: any[];
-        history?: StandingsHistoryEntry[];
-      }>(`/api/standings?${query.toString()}`);
-
-      if (
-        standingsScopeRef.current.competition !== competition ||
-        standingsScopeRef.current.season !== season
-      ) {
-        return;
+      if (inFlightStandingsScopeRef.current?.key === dedupeKey) {
+        return inFlightStandingsScopeRef.current.promise;
       }
 
-      if (!res.ok) {
-        if (!isServiceLimitLikeResult(res) && isAdminLoggedInRef.current) {
-          setStandingsError(res.error || 'Failed to load standings from D1.');
-        }
-        return;
-      }
+      const runPromise = (async () => {
+        const query = new URLSearchParams({
+          competition,
+          season,
+          ...(includeHistory ? { includeHistory: '1' } : {}),
+        });
 
-      if (!res.data || res.data.configured === false) {
-        return;
-      }
+        const path = `/api/standings?${query.toString()}`;
+        const res = includeHistory
+          ? await adminApiFetchJson<{
+              success: boolean;
+              configured?: boolean;
+              competition?: string;
+              season?: string;
+              updateMode?: StandingsUpdateMode;
+              standings?: any[];
+              history?: StandingsHistoryEntry[];
+            }>(path, { method: 'GET' })
+          : await apiFetchJson<{
+              success: boolean;
+              configured?: boolean;
+              competition?: string;
+              season?: string;
+              updateMode?: StandingsUpdateMode;
+              standings?: any[];
+              history?: StandingsHistoryEntry[];
+            }>(path);
 
-      const mode: StandingsUpdateMode = res.data.updateMode === 'manual' ? 'manual' : 'automatic';
-      setStandingsMode(mode);
-      standingsModeRef.current = mode;
-      setStandingsError(null);
-
-      if (Array.isArray(res.data.history)) {
-        setStandingsHistory(res.data.history);
-      }
-
-      if (!Array.isArray(res.data.standings) || res.data.standings.length === 0) {
         if (
-          competition !== DEFAULT_STANDINGS_COMPETITION ||
-          season !== DEFAULT_STANDINGS_SEASON
+          standingsScopeRef.current.competition !== competition ||
+          standingsScopeRef.current.season !== season
         ) {
-          setStandings([]);
-          persistStandingsCache(competition, season, []);
+          return;
         }
-        return;
-      }
 
-      const normalized = normalizeStandingsScopeRows(res.data.standings, competition, season);
-      setStandings(normalized);
-      persistStandingsCache(competition, season, normalized);
+        if (!res.ok) {
+          if (!isServiceLimitLikeResult(res) && isAdminLoggedInRef.current) {
+            setStandingsError(res.error || 'Failed to load standings from D1.');
+          }
+          return;
+        }
+
+        lastStandingsFetchRef.current = { key: scopeKey, at: Date.now() };
+
+        if (!res.data || res.data.configured === false) {
+          return;
+        }
+
+        const mode: StandingsUpdateMode = res.data.updateMode === 'manual' ? 'manual' : 'automatic';
+        setStandingsMode(mode);
+        standingsModeRef.current = mode;
+        setStandingsError(null);
+
+        if (Array.isArray(res.data.history)) {
+          setStandingsHistory(res.data.history);
+        }
+
+        if (!Array.isArray(res.data.standings) || res.data.standings.length === 0) {
+          if (
+            competition !== DEFAULT_STANDINGS_COMPETITION ||
+            season !== DEFAULT_STANDINGS_SEASON
+          ) {
+            setStandings([]);
+            persistStandingsCache(competition, season, []);
+          }
+          return;
+        }
+
+        const normalized = normalizeStandingsScopeRows(res.data.standings, competition, season);
+        setStandings(normalized);
+        persistStandingsCache(competition, season, normalized);
+      })();
+
+      inFlightStandingsScopeRef.current = { key: dedupeKey, promise: runPromise };
+      try {
+        await runPromise;
+      } finally {
+        if (inFlightStandingsScopeRef.current?.promise === runPromise) {
+          inFlightStandingsScopeRef.current = null;
+        }
+      }
     },
-    [isAdminLoggedIn, persistStandingsCache]
+    [adminUser, isAdminLoggedIn, persistStandingsCache]
   );
 
   // Load standings from Cloudflare D1 API if configured
   useEffect(() => {
-    void loadStandingsForScope(standingsCompetition, standingsSeason, isAdminLoggedIn);
-  }, [standingsCompetition, standingsSeason, isAdminLoggedIn, loadStandingsForScope]);
+    void loadStandingsForScope(standingsCompetition, standingsSeason, Boolean(isAdminLoggedIn && adminUser));
+  }, [adminUser, standingsCompetition, standingsSeason, isAdminLoggedIn, loadStandingsForScope]);
 
   const setStandingsScope = useCallback(
     async (competition: string, season?: string): Promise<void> => {
@@ -1431,77 +1541,113 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
   }, []);
 
-  const loadNewsFromD1 = useCallback(async () => {
-    const limitCount = isAdminLoggedIn ? 50 : 24;
-    const res = await apiFetchJson<{ success: boolean; articles: any[] }>(
-      `/api/news?limit=${limitCount}`
-    );
-
-    if (!isProviderMountedRef.current || !res.ok || !res.data || !Array.isArray(res.data.articles) || res.data.articles.length === 0) {
-      return;
-    }
-
-    const liveArticles: NewsArticle[] = res.data.articles.map((data: any) => {
-      const initialMatch = initialNews.find((n) => n.id === data.id);
-      const resolvedImage = data.imageUrl || initialMatch?.imageUrl || getCategoryFallbackImage(data.category);
-
-      return {
-        id: data.id,
-        title: typeof data.title === 'object' && data.title !== null
-          ? { en: data.title.en || '', am: data.title.am || data.title.en || '', om: data.title.om || data.title.en || '' }
-          : (initialMatch ? initialMatch.title : { en: String(data.title || ''), am: String(data.title || ''), om: String(data.title || '') }),
-        summary: typeof data.summary === 'object' && data.summary !== null
-          ? { en: data.summary.en || '', am: data.summary.am || data.summary.en || '', om: data.summary.om || data.summary.en || '' }
-          : (initialMatch ? initialMatch.summary : { en: String(data.summary || ''), am: String(data.summary || ''), om: String(data.summary || '') }),
-        content: typeof data.content === 'object' && data.content !== null
-          ? { en: data.content.en || '', am: data.content.am || data.content.en || '', om: data.content.om || data.content.en || '' }
-          : (initialMatch ? initialMatch.content : { en: String(data.content || ''), am: String(data.content || ''), om: String(data.content || '') }),
-        category: data.category || initialMatch?.category || 'CLUB_NEWS',
-        date: data.date || initialMatch?.date || new Date().toISOString().slice(0, 10),
-        author: data.author || initialMatch?.author || 'Club Administration',
-        imageUrl: resolvedImage,
-        readTime: data.readTime || initialMatch?.readTime || '3 min read',
-        isFeatured: data.id === 'news-1793126013273' || data.id === 'sxRTmExguBl4NTz4RYjR' || Boolean(data.isFeatured || initialMatch?.isFeatured),
-      } as NewsArticle;
-    });
-
-    // Keep supplementary membership and academy stories present
-    initialNews.forEach((initArt) => {
-      if (!liveArticles.some((a) => a.id === initArt.id)) {
-        liveArticles.push({ ...initArt });
+  const loadNewsFromD1 = useCallback(
+    async (force: boolean = false) => {
+      const meta = readCacheMeta();
+      const isFreshClientCache =
+        !force &&
+        !isAdminLoggedIn &&
+        typeof meta.newsFetchedAt === 'number' &&
+        Date.now() - meta.newsFetchedAt < NEWS_CLIENT_TTL_MS &&
+        news.length > 0;
+      if (isFreshClientCache) {
+        return;
       }
-    });
 
-    if (liveArticles.length > 0) {
-      setNews(liveArticles);
-      setIdbItem('halaba_news_full_cache_v2', liveArticles);
+      const limitCount = isAdminLoggedIn ? 50 : 24;
+      const headers: Record<string, string> = {};
+      if (!force && meta.newsEtag) {
+        headers['If-None-Match'] = meta.newsEtag;
+      }
 
-      Promise.all(
-        liveArticles.map(async (art) => {
-          if (art.imageUrl && art.imageUrl.startsWith('data:')) {
-            try {
-              const thumb = await createThumbnail(art.imageUrl, 360, 0.55);
-              return { ...art, imageUrl: thumb };
-            } catch {
-              return art;
-            }
-          }
-          return art;
-        })
-      ).then((thumbnailArticles) => {
-        try {
-          localStorage.setItem(STORAGE_KEYS.NEWS, JSON.stringify(thumbnailArticles));
-        } catch (e) {
-          console.warn('Could not cache news thumbnails in localStorage:', e);
-        }
-      }).catch(() => {
-        // ignore
+      const res = await apiFetchJson<{ success: boolean; articles: any[] }>(
+        `/api/news?limit=${limitCount}`,
+        { headers }
+      );
+
+      if (!isProviderMountedRef.current) {
+        return;
+      }
+
+      if (res.ok && res.notModified) {
+        updateCacheMeta({
+          newsFetchedAt: Date.now(),
+          ...(res.etag ? { newsEtag: res.etag } : {}),
+        });
+        return;
+      }
+
+      if (!res.ok || !res.data || !Array.isArray(res.data.articles) || res.data.articles.length === 0) {
+        return;
+      }
+
+      const liveArticles: NewsArticle[] = res.data.articles.map((data: any) => {
+        const initialMatch = initialNews.find((n) => n.id === data.id);
+        const resolvedImage = data.imageUrl || initialMatch?.imageUrl || getCategoryFallbackImage(data.category);
+
+        return {
+          id: data.id,
+          title: typeof data.title === 'object' && data.title !== null
+            ? { en: data.title.en || '', am: data.title.am || data.title.en || '', om: data.title.om || data.title.en || '' }
+            : (initialMatch ? initialMatch.title : { en: String(data.title || ''), am: String(data.title || ''), om: String(data.title || '') }),
+          summary: typeof data.summary === 'object' && data.summary !== null
+            ? { en: data.summary.en || '', am: data.summary.am || data.summary.en || '', om: data.summary.om || data.summary.en || '' }
+            : (initialMatch ? initialMatch.summary : { en: String(data.summary || ''), am: String(data.summary || ''), om: String(data.summary || '') }),
+          content: typeof data.content === 'object' && data.content !== null
+            ? { en: data.content.en || '', am: data.content.am || data.content.en || '', om: data.content.om || data.content.en || '' }
+            : (initialMatch ? initialMatch.content : { en: String(data.content || ''), am: String(data.content || ''), om: String(data.content || '') }),
+          category: data.category || initialMatch?.category || 'CLUB_NEWS',
+          date: data.date || initialMatch?.date || new Date().toISOString().slice(0, 10),
+          author: data.author || initialMatch?.author || 'Club Administration',
+          imageUrl: resolvedImage,
+          readTime: data.readTime || initialMatch?.readTime || '3 min read',
+          isFeatured: data.id === 'news-1793126013273' || data.id === 'sxRTmExguBl4NTz4RYjR' || Boolean(data.isFeatured || initialMatch?.isFeatured),
+        } as NewsArticle;
       });
-    }
-  }, [isAdminLoggedIn]);
+
+      // Keep supplementary membership and academy stories present
+      initialNews.forEach((initArt) => {
+        if (!liveArticles.some((a) => a.id === initArt.id)) {
+          liveArticles.push({ ...initArt });
+        }
+      });
+
+      if (liveArticles.length > 0) {
+        setNews(liveArticles);
+        setIdbItem('halaba_news_full_cache_v2', liveArticles);
+        updateCacheMeta({
+          newsFetchedAt: Date.now(),
+          ...(res.etag ? { newsEtag: res.etag } : {}),
+        });
+
+        Promise.all(
+          liveArticles.map(async (art) => {
+            if (art.imageUrl && art.imageUrl.startsWith('data:')) {
+              try {
+                const thumb = await createThumbnail(art.imageUrl, 360, 0.55);
+                return { ...art, imageUrl: thumb };
+              } catch {
+                return art;
+              }
+            }
+            return art;
+          })
+        ).then((thumbnailArticles) => {
+          try {
+            localStorage.setItem(STORAGE_KEYS.NEWS, JSON.stringify(thumbnailArticles));
+          } catch (e) {
+            console.warn('Could not cache news thumbnails in localStorage:', e);
+          }
+        }).catch(() => {
+          // ignore
+        });
+      }
+    },
+    [isAdminLoggedIn, news.length]
+  );
 
   useEffect(() => {
-    void loadNewsFromD1();
+    void loadNewsFromD1(false);
   }, [loadNewsFromD1]);
 
   const addNewsArticle = async (art: Omit<NewsArticle, 'id'>) => {
@@ -1529,6 +1675,7 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const updated = [savedArticle, ...news];
     setNews(updated);
     setIdbItem('halaba_news_full_cache_v2', updated);
+    updateCacheMeta({ newsFetchedAt: Date.now(), newsEtag: '' });
 
     createThumbnail(savedArticle.imageUrl || '', 360, 0.55).then((thumb) => {
       try {
@@ -1563,6 +1710,12 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
     );
     setNews(updated);
     setIdbItem('halaba_news_full_cache_v2', updated);
+    updateCacheMeta({ newsFetchedAt: Date.now(), newsEtag: '' });
+    try {
+      localStorage.setItem(STORAGE_KEYS.NEWS, JSON.stringify(updated));
+    } catch {
+      // ignore
+    }
   };
 
   const deleteNewsArticle = async (id: string) => {
@@ -1582,6 +1735,7 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const updated = news.filter((n) => n.id !== id);
     setNews(updated);
     setIdbItem('halaba_news_full_cache_v2', updated);
+    updateCacheMeta({ newsFetchedAt: Date.now(), newsEtag: '' });
     try {
       localStorage.setItem(STORAGE_KEYS.NEWS, JSON.stringify(updated));
     } catch {
@@ -1726,14 +1880,6 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, [isAdminLoggedIn, players.length]);
 
-  useEffect(() => {
-    // Only fetch players when viewing About/Admin pages or logged in as admin
-    if (currentPage !== 'about' && currentPage !== 'admin' && !isAdminLoggedIn) {
-      return;
-    }
-    void loadPlayersFromD1(false);
-  }, [currentPage, isAdminLoggedIn, loadPlayersFromD1]);
-
   const loadStaffFromD1 = useCallback(async (force: boolean = false) => {
     if (!force && !isAdminLoggedIn && hasLoadedStaffRef.current && staff.length > 0) {
       return;
@@ -1764,13 +1910,6 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, [isAdminLoggedIn, staff.length]);
 
-  useEffect(() => {
-    if (currentPage !== 'about' && currentPage !== 'admin' && !isAdminLoggedIn) {
-      return;
-    }
-    void loadStaffFromD1(false);
-  }, [currentPage, isAdminLoggedIn, loadStaffFromD1]);
-
   const addPlayer = async (p: Omit<Player, 'id'>) => {
     if (!isAdminLoggedIn) {
       console.warn('Unauthorized addPlayer attempted');
@@ -1791,6 +1930,7 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const savedPlayer = res.ok && res.data?.player ? res.data.player : newP;
     const updated = [...players, savedPlayer];
     setPlayers(updated);
+    updateCacheMeta({ staticDataFetchedAt: Date.now(), staticDataEtag: '' });
     localStorage.setItem(STORAGE_KEYS.PLAYERS, JSON.stringify(updated));
   };
 
@@ -1816,6 +1956,7 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
       p.id === id ? (res.ok && res.data?.player ? res.data.player : { ...p, ...updates }) : p
     );
     setPlayers(updated);
+    updateCacheMeta({ staticDataFetchedAt: Date.now(), staticDataEtag: '' });
     localStorage.setItem(STORAGE_KEYS.PLAYERS, JSON.stringify(updated));
   };
 
@@ -1835,6 +1976,7 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const updated = players.filter((p) => p.id !== id);
     setPlayers(updated);
+    updateCacheMeta({ staticDataFetchedAt: Date.now(), staticDataEtag: '' });
     localStorage.setItem(STORAGE_KEYS.PLAYERS, JSON.stringify(updated));
   };
 
@@ -1858,6 +2000,7 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const savedStaff = res.ok && res.data?.staffMember ? res.data.staffMember : newS;
     const updated = [...staff, savedStaff];
     setStaff(updated);
+    updateCacheMeta({ staticDataFetchedAt: Date.now(), staticDataEtag: '' });
     localStorage.setItem(STORAGE_KEYS.STAFF, JSON.stringify(updated));
   };
 
@@ -1883,6 +2026,7 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
       s.id === id ? (res.ok && res.data?.staffMember ? res.data.staffMember : { ...s, ...updates }) : s
     );
     setStaff(updated);
+    updateCacheMeta({ staticDataFetchedAt: Date.now(), staticDataEtag: '' });
     localStorage.setItem(STORAGE_KEYS.STAFF, JSON.stringify(updated));
   };
 
@@ -1902,6 +2046,7 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const updated = staff.filter((s) => s.id !== id);
     setStaff(updated);
+    updateCacheMeta({ staticDataFetchedAt: Date.now(), staticDataEtag: '' });
     localStorage.setItem(STORAGE_KEYS.STAFF, JSON.stringify(updated));
   };
 
@@ -2691,7 +2836,25 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [autoSyncInterval, setAutoSyncIntervalState] = useState(30);
   const [secondsUntilNextSync, setSecondsUntilNextSync] = useState(30);
   const [isSyncing, setIsSyncing] = useState(false);
-  const [lastSyncTime, setLastSyncTime] = useState<Date>(() => new Date());
+  const [lastSyncTime, setLastSyncTime] = useState<Date>(() => {
+    const meta = readCacheMeta();
+    if (meta.lastSyncIso) {
+      const parsed = new Date(meta.lastSyncIso);
+      if (!Number.isNaN(parsed.getTime())) {
+        return parsed;
+      }
+    }
+    return new Date();
+  });
+
+  const markSyncedNow = useCallback(() => {
+    const now = new Date();
+    setLastSyncTime(now);
+    updateCacheMeta({
+      lastSyncIso: now.toISOString(),
+      footballFetchedAt: now.getTime(),
+    });
+  }, []);
 
   const toggleAutoSync = useCallback(() => setIsAutoSyncEnabled((prev) => !prev), []);
   const setAutoSyncInterval = useCallback((interval: number) => {
@@ -2823,39 +2986,68 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
           }
         }
       } else {
-        // Public visitor: check D1 standings & updateMode first so manual tables are never overwritten
-        const d1Res = await apiFetchJson<{
-          success: boolean;
-          configured?: boolean;
-          updateMode?: StandingsUpdateMode;
-          standings?: any[];
-        }>(
-          `/api/standings?competition=${encodeURIComponent(competition)}&season=${encodeURIComponent(season)}`
-        );
+        // Public visitor: reuse in-flight or recent (<10s) D1 /api/standings check to avoid duplicate mount reads
+        const scopeKey = `${competition}::${season}`;
+        const activeInFlight = inFlightStandingsScopeRef.current;
+        if (activeInFlight && activeInFlight.key.startsWith(`${scopeKey}::`)) {
+          try {
+            await activeInFlight.promise;
+          } catch {
+            // Proceed safely
+          }
+        }
+
+        const recentScopeFetch = lastStandingsFetchRef.current;
+        const alreadyFetchedRecently =
+          !isManual &&
+          recentScopeFetch !== null &&
+          recentScopeFetch.key === scopeKey &&
+          Date.now() - recentScopeFetch.at < 10000;
+
+        if (!alreadyFetchedRecently) {
+          const d1Res = await apiFetchJson<{
+            success: boolean;
+            configured?: boolean;
+            updateMode?: StandingsUpdateMode;
+            standings?: any[];
+          }>(
+            `/api/standings?competition=${encodeURIComponent(competition)}&season=${encodeURIComponent(season)}`
+          );
+
+          if (
+            reqId === syncRequestIdRef.current &&
+            standingsScopeRef.current.competition === competition &&
+            standingsScopeRef.current.season === season
+          ) {
+            const d1Mode: StandingsUpdateMode =
+              d1Res.ok && d1Res.data?.updateMode === 'manual' ? 'manual' : 'automatic';
+
+            if (d1Res.ok) {
+              lastStandingsFetchRef.current = { key: scopeKey, at: Date.now() };
+            }
+
+            if (d1Res.ok && d1Res.data?.configured) {
+              setStandingsMode(d1Mode);
+              standingsModeRef.current = d1Mode;
+              if (Array.isArray(d1Res.data.standings) && d1Res.data.standings.length > 0) {
+                const normalizedD1 = normalizeStandingsScopeRows(
+                  d1Res.data.standings,
+                  competition,
+                  season
+                );
+                setStandings(normalizedD1);
+                persistStandingsCache(competition, season, normalizedD1);
+              }
+            }
+          }
+        }
 
         if (
           reqId === syncRequestIdRef.current &&
           standingsScopeRef.current.competition === competition &&
           standingsScopeRef.current.season === season
         ) {
-          const d1Mode: StandingsUpdateMode =
-            d1Res.ok && d1Res.data?.updateMode === 'manual' ? 'manual' : 'automatic';
-
-          if (d1Res.ok && d1Res.data?.configured) {
-            setStandingsMode(d1Mode);
-            standingsModeRef.current = d1Mode;
-            if (Array.isArray(d1Res.data.standings) && d1Res.data.standings.length > 0) {
-              const normalizedD1 = normalizeStandingsScopeRows(
-                d1Res.data.standings,
-                competition,
-                season
-              );
-              setStandings(normalizedD1);
-              persistStandingsCache(competition, season, normalizedD1);
-            }
-          }
-
-          if (d1Mode === 'manual') {
+          if (standingsModeRef.current === 'manual') {
             if (isManual) {
               setStandingsError(null);
             }
@@ -2938,7 +3130,7 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
         safeWriteStorage(STORAGE_KEYS.MATCHES, JSON.stringify(fallbackMerged));
       }
 
-      setLastSyncTime(new Date());
+      markSyncedNow();
       setSecondsUntilNextSync(autoSyncInterval);
 
       if (isManual) {
@@ -3071,6 +3263,8 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Poll live league updates every 45s while any match is LIVE (or Auto-Sync is enabled)
   const hasLiveMatch = matches.some((m) => m.status === 'LIVE');
+  const hasLiveMatchRef = useRef<boolean>(hasLiveMatch);
+  hasLiveMatchRef.current = hasLiveMatch;
   useEffect(() => {
     if (!hasLiveMatch && !isAutoSyncEnabled) return;
     const pollMs = hasLiveMatch ? 45000 : Math.max(15000, autoSyncInterval * 1000);
@@ -3098,8 +3292,9 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return initialSponsors;
   });
 
-  const [isSponsorsLoading, setIsSponsorsLoading] = useState<boolean>(true);
+  const [isSponsorsLoading, setIsSponsorsLoading] = useState<boolean>(false);
   const [sponsorsSyncError, setSponsorsSyncError] = useState<string | null>(null);
+  const staticBundleInFlightRef = useRef<Promise<void> | null>(null);
 
   const loadSponsorsFromD1 = useCallback(async () => {
     const res = await apiFetchJson<{ success: boolean; sponsors: any[] }>('/api/sponsors');
@@ -3158,26 +3353,193 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, [isAdminLoggedIn]);
 
+  // Consolidated Category A loader (clubInfo, players, staff, sponsors in ONE edge-cached request + static JSON fallback)
+  const loadStaticClubBundle = useCallback(async (force: boolean = false): Promise<void> => {
+    if (staticBundleInFlightRef.current && !force) {
+      return staticBundleInFlightRef.current;
+    }
+
+    const meta = readCacheMeta();
+    const isFreshClientCache =
+      !force &&
+      !isAdminLoggedInRef.current &&
+      typeof meta.staticDataFetchedAt === 'number' &&
+      Date.now() - meta.staticDataFetchedAt < STATIC_DATA_CLIENT_TTL_MS &&
+      Boolean(clubInfo?.name) &&
+      players.length >= initialPlayers.length &&
+      staff.length > 0 &&
+      sponsors.length > 0;
+
+    if (isFreshClientCache) {
+      hasLoadedPlayersRef.current = true;
+      hasLoadedStaffRef.current = true;
+      setIsSponsorsLoading(false);
+      return;
+    }
+
+    const runPromise = (async () => {
+      const headers: Record<string, string> = {};
+      if (!force && meta.staticDataEtag) {
+        headers['If-None-Match'] = meta.staticDataEtag;
+      }
+
+      const endpoint = force ? '/api/static-data.json?refresh=1' : '/api/static-data.json';
+      const res = await apiFetchJson<{
+        success: boolean;
+        configured?: boolean;
+        clubInfo?: ClubInfo | null;
+        players?: any[];
+        staff?: any[];
+        sponsors?: any[];
+      }>(endpoint, { headers });
+
+      if (!isProviderMountedRef.current) return;
+
+      if (res.ok && res.notModified) {
+        hasLoadedPlayersRef.current = true;
+        hasLoadedStaffRef.current = true;
+        setIsSponsorsLoading(false);
+        setSponsorsSyncError(null);
+        updateCacheMeta({
+          staticDataFetchedAt: Date.now(),
+          ...(res.etag ? { staticDataEtag: res.etag } : {}),
+        });
+        return;
+      }
+
+      if (res.ok && res.data?.success) {
+        if (res.data.clubInfo && res.data.clubInfo.name) {
+          setClubInfo(res.data.clubInfo);
+          safeWriteStorage(STORAGE_KEYS.CLUB, res.data.clubInfo);
+        }
+
+        if (Array.isArray(res.data.players)) {
+          hasLoadedPlayersRef.current = true;
+          if (res.data.players.length > 0) {
+            const mappedPlayers: Player[] = res.data.players.map((data: any) => ({
+              id: data.id,
+              number: data.number || 10,
+              name: data.name || 'Player',
+              position: data.position || 'Midfielder',
+              nationality: data.nationality || 'Ethiopian',
+              birthYear: data.birthYear || 2000,
+              appearances: data.appearances || 0,
+              goals: data.goals || 0,
+              assists: data.assists || 0,
+              cleanSheets: data.cleanSheets || 0,
+              isCaptain: Boolean(data.isCaptain),
+              photoUrl: data.photoUrl,
+            }) as Player);
+            const fullSquad = reconcileSquadWithOfficialList(mappedPlayers);
+            setPlayers(fullSquad);
+            safeWriteStorage(STORAGE_KEYS.PLAYERS, fullSquad);
+          }
+        }
+
+        if (Array.isArray(res.data.staff) && res.data.staff.length > 0) {
+          hasLoadedStaffRef.current = true;
+          const liveStaff: StaffMember[] = res.data.staff.map((data: any) => ({
+            id: data.id,
+            name: data.name || 'Staff',
+            role: data.role || 'Coach',
+            department: data.department || 'Coaching',
+            nationality: data.nationality || 'Ethiopian',
+            photoUrl: data.photoUrl,
+          }) as StaffMember);
+          setStaff(liveStaff);
+          safeWriteStorage(STORAGE_KEYS.STAFF, liveStaff);
+        }
+
+        if (Array.isArray(res.data.sponsors) && res.data.sponsors.length > 0) {
+          const liveSponsors: Sponsor[] = res.data.sponsors.map((data: any) => ({
+            id: data.id,
+            name: data.name || 'Sponsor',
+            nameAm: data.nameAm || undefined,
+            nameOm: data.nameOm || undefined,
+            tier: data.tier || 'Official Partner',
+            tierAm: data.tierAm || undefined,
+            imageUrl: data.imageUrl || '',
+            websiteUrl: data.websiteUrl || undefined,
+            description: data.description || undefined,
+            descriptionAm: data.descriptionAm || undefined,
+            active: data.active !== undefined ? Boolean(data.active) : true,
+            order: typeof data.order === 'number' ? data.order : 10,
+          }));
+          liveSponsors.sort((a, b) => (a.order || 0) - (b.order || 0));
+          setSponsors(liveSponsors);
+          safeWriteStorage(STORAGE_KEYS.SPONSORS, liveSponsors);
+        }
+
+        setIsSponsorsLoading(false);
+        setSponsorsSyncError(null);
+        updateCacheMeta({
+          staticDataFetchedAt: Date.now(),
+          ...(res.etag ? { staticDataEtag: res.etag } : {}),
+        });
+        return;
+      }
+
+      // Fallback to static build JSON asset (zero Cloudflare Workers / D1 cost)
+      try {
+        const staticRes = await fetch('./data/club-static.json', { cache: 'default' });
+        if (staticRes.ok) {
+          const staticJson = await staticRes.json();
+          if (staticJson && typeof staticJson === 'object') {
+            if (!localStorage.getItem(STORAGE_KEYS.CLUB) && staticJson.clubInfo?.name) {
+              setClubInfo(staticJson.clubInfo);
+            }
+            if (!localStorage.getItem(STORAGE_KEYS.PLAYERS) && Array.isArray(staticJson.players) && staticJson.players.length > 0) {
+              setPlayers(reconcileSquadWithOfficialList(staticJson.players));
+            }
+            if (!localStorage.getItem(STORAGE_KEYS.STAFF) && Array.isArray(staticJson.staff) && staticJson.staff.length > 0) {
+              setStaff(staticJson.staff);
+            }
+            if (!localStorage.getItem(STORAGE_KEYS.SPONSORS) && Array.isArray(staticJson.sponsors) && staticJson.sponsors.length > 0) {
+              setSponsors(staticJson.sponsors);
+            }
+          }
+        }
+      } catch {
+        // Silent static fallback notice
+      } finally {
+        setIsSponsorsLoading(false);
+      }
+    })();
+
+    staticBundleInFlightRef.current = runPromise;
+    try {
+      await runPromise;
+    } finally {
+      if (staticBundleInFlightRef.current === runPromise) {
+        staticBundleInFlightRef.current = null;
+      }
+    }
+  }, [clubInfo?.name, players.length, staff.length, sponsors.length]);
+
+  // Consolidated single mount load for Category A
   useEffect(() => {
+    void loadStaticClubBundle(false);
+  }, [loadStaticClubBundle]);
+
+  // Admin session triggers direct D1 checks (including missing-player sync)
+  useEffect(() => {
+    if (!isAdminLoggedIn) return;
+    void loadClubSettings();
     void loadSponsorsFromD1();
-  }, [loadSponsorsFromD1]);
+    void loadPlayersFromD1(false);
+    void loadStaffFromD1(false);
+  }, [isAdminLoggedIn, loadClubSettings, loadSponsorsFromD1, loadPlayersFromD1, loadStaffFromD1]);
 
   const loaderRefs = useRef({
-    loadClubSettings,
+    loadStaticClubBundle,
     loadMatchesFromD1,
     loadNewsFromD1,
-    loadSponsorsFromD1,
-    loadPlayersFromD1,
-    loadStaffFromD1,
     loadProductsFromD1,
   });
   loaderRefs.current = {
-    loadClubSettings,
+    loadStaticClubBundle,
     loadMatchesFromD1,
     loadNewsFromD1,
-    loadSponsorsFromD1,
-    loadPlayersFromD1,
-    loadStaffFromD1,
     loadProductsFromD1,
   };
 
@@ -3189,7 +3551,10 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return;
       }
       const now = Date.now();
-      const cooldownMs = reason === 'mount' ? 0 : reason === 'online' ? 3000 : 15000;
+      const resumeCooldown = hasLiveMatchRef.current
+        ? FOOTBALL_LIVE_RESUME_COOLDOWN_MS
+        : FOOTBALL_RESUME_COOLDOWN_MS;
+      const cooldownMs = reason === 'mount' ? 0 : reason === 'online' ? 3000 : resumeCooldown;
       if (cooldownMs > 0 && now - lastAutoSyncMsRef.current < cooldownMs) {
         return;
       }
@@ -3197,33 +3562,16 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       if (reason !== 'mount') {
         d1MatchesPromiseRef.current = loaderRefs.current.loadMatchesFromD1();
-        void loaderRefs.current.loadClubSettings();
-        void loaderRefs.current.loadNewsFromD1();
-        void loaderRefs.current.loadSponsorsFromD1();
+        void loaderRefs.current.loadNewsFromD1(false);
+        void loaderRefs.current.loadStaticClubBundle(false);
 
-        if (
-          hasLoadedPlayersRef.current ||
-          currentPageRef.current === 'about' ||
-          currentPageRef.current === 'admin' ||
-          isAdminLoggedInRef.current
-        ) {
-          void loaderRefs.current.loadPlayersFromD1(true);
-        }
-        if (
-          hasLoadedStaffRef.current ||
-          currentPageRef.current === 'about' ||
-          currentPageRef.current === 'admin' ||
-          isAdminLoggedInRef.current
-        ) {
-          void loaderRefs.current.loadStaffFromD1(true);
-        }
         if (
           hasLoadedProductsRef.current ||
           currentPageRef.current === 'shop' ||
           currentPageRef.current === 'admin' ||
           isAdminLoggedInRef.current
         ) {
-          void loaderRefs.current.loadProductsFromD1(true);
+          void loaderRefs.current.loadProductsFromD1(false);
         }
       }
 
@@ -3314,6 +3662,7 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const newSponsor = res.ok && res.data?.sponsor ? res.data.sponsor : payload;
     const updated = [...sponsors, newSponsor].sort((a, b) => (a.order || 0) - (b.order || 0));
     setSponsors(updated);
+    updateCacheMeta({ staticDataFetchedAt: Date.now(), staticDataEtag: '' });
     try {
       localStorage.setItem(STORAGE_KEYS.SPONSORS, JSON.stringify(updated));
     } catch (e) {
@@ -3345,6 +3694,7 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
       .sort((a, b) => (a.order || 0) - (b.order || 0));
 
     setSponsors(updated);
+    updateCacheMeta({ staticDataFetchedAt: Date.now(), staticDataEtag: '' });
     try {
       localStorage.setItem(STORAGE_KEYS.SPONSORS, JSON.stringify(updated));
     } catch (e) {
@@ -3368,6 +3718,7 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const updated = sponsors.filter((s) => s.id !== id);
     setSponsors(updated);
+    updateCacheMeta({ staticDataFetchedAt: Date.now(), staticDataEtag: '' });
     try {
       localStorage.setItem(STORAGE_KEYS.SPONSORS, JSON.stringify(updated));
     } catch (e) {
@@ -3391,6 +3742,7 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     setSponsors(initialSponsors);
+    updateCacheMeta({ staticDataFetchedAt: Date.now(), staticDataEtag: '' });
     localStorage.setItem(STORAGE_KEYS.SPONSORS, JSON.stringify(initialSponsors));
   };
 

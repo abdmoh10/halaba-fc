@@ -9,14 +9,18 @@ import {
   getPublicCorsHeaders,
   handleOptionsRequest,
   isValidId,
+  isValidationError,
   jsonResponse,
   parseRequestJson,
 } from '../../../cf-lib/d1';
 import { requireAdminAuth } from '../../../cf-lib/firebaseAuth';
+import { enforceApiRateLimit } from '../../../cf-lib/rateLimit';
+import { withPublicEdgeCache } from '../../../cf-lib/cache';
 import {
   buildGuardedHistoryStatement,
   buildGuardedSetModeStatement,
   getStandingsSettings,
+  invalidateStandingsEdgeCache,
   makeHistoryId,
   mapStandingRow,
   nextMonotonicTimestamp,
@@ -30,12 +34,13 @@ import {
   sortAndRankStandings,
 } from './index';
 
+const STANDING_ITEM_CACHE_CONTROL = 'public, max-age=30, s-maxage=60, stale-while-revalidate=180';
+
 export async function onRequestOptions(context: PagesContext<{ id: string }>) {
   return handleOptionsRequest(context.request, context.env, true);
 }
 
 export async function onRequestGet(context: PagesContext<{ id: string }>) {
-  const headers = getPublicCorsHeaders();
   const id = context.params?.id;
   if (!isValidId(id)) {
     return errorResponse('Invalid team ID.', 400, getPublicCorsHeaders('no-store'));
@@ -46,48 +51,65 @@ export async function onRequestGet(context: PagesContext<{ id: string }>) {
     return errorResponse('D1 database binding is unavailable.', 503, getPublicCorsHeaders('no-store'));
   }
 
-  try {
-    const url = new URL(context.request.url);
-    const competition = normalizeCompetition(url.searchParams.get('competition'));
-    const season = normalizeSeason(url.searchParams.get('season'));
+  const url = new URL(context.request.url);
+  const competition = normalizeCompetition(url.searchParams.get('competition'));
+  const season = normalizeSeason(url.searchParams.get('season'));
+  const bypassCache = url.searchParams.get('refresh') === '1';
+  const canonicalCacheUrl = `${url.origin}/api/standings/${encodeURIComponent(id)}?competition=${encodeURIComponent(competition)}&season=${encodeURIComponent(season)}`;
 
-    const row = await db
-      .prepare(
-        `SELECT id, competition, season, position, team_id, team_name,
-                played, won, drawn, lost, goals_for, goals_against, goal_difference,
-                points, form_json, is_halaba, badge_url, updated_at
-         FROM standings
-         WHERE competition = ? AND season = ? AND (team_id = ? OR id = ?)
-         LIMIT 1`
-      )
-      .bind(competition, season, id, id)
-      .first<Record<string, unknown>>();
+  const { response } = await withPublicEdgeCache(
+    {
+      request: context.request,
+      cacheControl: STANDING_ITEM_CACHE_CONTROL,
+      bypassCache,
+      cacheKeyUrl: canonicalCacheUrl,
+    },
+    async () => {
+      try {
+        const row = await db
+          .prepare(
+            `SELECT id, competition, season, position, team_id, team_name,
+                    played, won, drawn, lost, goals_for, goals_against, goal_difference,
+                    points, form_json, is_halaba, badge_url, updated_at
+             FROM standings
+             WHERE competition = ? AND season = ? AND (team_id = ? OR id = ?)
+             LIMIT 1`
+          )
+          .bind(competition, season, id, id)
+          .first<Record<string, unknown>>();
 
-    if (!row) {
-      return errorResponse('Team standing not found.', 404, getPublicCorsHeaders('no-store'));
+        if (!row) {
+          return errorResponse('Team standing not found.', 404, getPublicCorsHeaders('no-store'));
+        }
+
+        return jsonResponse(
+          {
+            success: true,
+            configured: true,
+            competition,
+            season,
+            standing: mapStandingRow(row),
+          },
+          200,
+          getPublicCorsHeaders(STANDING_ITEM_CACHE_CONTROL)
+        );
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : 'Failed to fetch team standing.';
+        return errorResponse(message, 500, getPublicCorsHeaders('no-store'));
+      }
     }
+  );
 
-    return jsonResponse(
-      {
-        success: true,
-        configured: true,
-        competition,
-        season,
-        standing: mapStandingRow(row),
-      },
-      200,
-      headers
-    );
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Failed to fetch team standing.';
-    return errorResponse(message, 500, getPublicCorsHeaders('no-store'));
-  }
+  return response;
 }
 
 async function handleUpdate(context: PagesContext<{ id: string }>) {
   const headers = getAuthenticatedCorsHeaders(context.request, context.env);
   const authResult = await requireAdminAuth(context.request, context.env);
   if (!authResult.ok) return authResult.response;
+
+  const rateLimited = enforceApiRateLimit(context.request, 'standings-write', 60, 60_000, headers);
+  if (rateLimited) return rateLimited;
 
   const id = context.params?.id;
   if (!isValidId(id)) {
@@ -101,7 +123,7 @@ async function handleUpdate(context: PagesContext<{ id: string }>) {
 
   const parsed = await parseRequestJson<Record<string, unknown>>(context.request);
   if (!parsed.ok) {
-    return errorResponse(parsed.error, 400, headers);
+    return errorResponse(parsed.error, parsed.status, headers);
   }
 
   try {
@@ -189,6 +211,13 @@ async function handleUpdate(context: PagesContext<{ id: string }>) {
       );
     }
 
+    await invalidateStandingsEdgeCache(
+      context.request.url,
+      competition,
+      season,
+      canonicalTeamId === id ? [canonicalTeamId] : [canonicalTeamId, id]
+    );
+
     const [updatedRows, settings, history] = await Promise.all([
       readStandingsForScope(db, competition, season),
       getStandingsSettings(db, competition, season),
@@ -201,6 +230,7 @@ async function handleUpdate(context: PagesContext<{ id: string }>) {
       {
         success: true,
         configured: true,
+        cacheInvalidated: true,
         competition,
         season,
         updateMode: settings.updateMode,
@@ -213,6 +243,9 @@ async function handleUpdate(context: PagesContext<{ id: string }>) {
       headers
     );
   } catch (err: unknown) {
+    if (isValidationError(err)) {
+      return errorResponse(err.message, 400, headers);
+    }
     const message = err instanceof Error ? err.message : 'Failed to update team standing.';
     return errorResponse(message, 500, headers);
   }
@@ -230,6 +263,9 @@ export async function onRequestDelete(context: PagesContext<{ id: string }>) {
   const headers = getAuthenticatedCorsHeaders(context.request, context.env);
   const authResult = await requireAdminAuth(context.request, context.env);
   if (!authResult.ok) return authResult.response;
+
+  const rateLimited = enforceApiRateLimit(context.request, 'standings-write', 60, 60_000, headers);
+  if (rateLimited) return rateLimited;
 
   const id = context.params?.id;
   if (!isValidId(id)) {
@@ -315,6 +351,13 @@ export async function onRequestDelete(context: PagesContext<{ id: string }>) {
       );
     }
 
+    await invalidateStandingsEdgeCache(
+      context.request.url,
+      competition,
+      season,
+      target.teamId === id ? [target.teamId] : [target.teamId, id]
+    );
+
     const [finalRows, settings, history] = await Promise.all([
       readStandingsForScope(db, competition, season),
       getStandingsSettings(db, competition, season),
@@ -325,6 +368,7 @@ export async function onRequestDelete(context: PagesContext<{ id: string }>) {
       {
         success: true,
         configured: true,
+        cacheInvalidated: true,
         competition,
         season,
         updateMode: settings.updateMode,

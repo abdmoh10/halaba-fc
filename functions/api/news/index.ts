@@ -12,9 +12,23 @@ import {
   normalizeLocalizedText,
   nowIso,
   parseRequestJson,
+  sanitizeImageUrl,
   toDbBool,
 } from '../../../cf-lib/d1';
 import { requireAdminAuth } from '../../../cf-lib/firebaseAuth';
+import { enforceApiRateLimit } from '../../../cf-lib/rateLimit';
+import { invalidateEdgeCachePaths, withPublicEdgeCache } from '../../../cf-lib/cache';
+
+const NEWS_CACHE_CONTROL = 'public, max-age=120, s-maxage=300, stale-while-revalidate=900';
+
+export const NEWS_INVALIDATION_PATHS = [
+  '/api/news',
+  '/api/news?limit=10',
+  '/api/news?limit=20',
+  '/api/news?limit=24',
+  '/api/news?limit=50',
+  '/api/news?limit=100',
+];
 
 export interface NewsArticleRow {
   id: string;
@@ -53,7 +67,7 @@ export function mapNewsRow(row: NewsArticleRow) {
     category: row.category || 'CLUB_NEWS',
     date: row.article_date || (row.created_at ? row.created_at.slice(0, 10) : new Date().toISOString().slice(0, 10)),
     author: row.author || 'Club Administration',
-    imageUrl: row.image_url || '',
+    imageUrl: row.image_url ? sanitizeImageUrl(row.image_url, 900000) || '' : '',
     isFeatured:
       row.id === 'news-1793126013273' ||
       row.id === 'sxRTmExguBl4NTz4RYjR' ||
@@ -67,51 +81,65 @@ export async function onRequestOptions(context: PagesContext) {
 }
 
 export async function onRequestGet(context: PagesContext) {
-  const headers = getPublicCorsHeaders('public, max-age=60, s-maxage=120, stale-while-revalidate=300');
   const db = ensureDb(context.env);
   if (!db) {
     return errorResponse('D1 database binding is unavailable.', 503, getPublicCorsHeaders('no-store'));
   }
 
-  try {
-    const url = new URL(context.request.url);
-    const limitParam = parseInt(url.searchParams.get('limit') || '50', 10);
-    const limit = Number.isFinite(limitParam) ? Math.max(1, Math.min(100, limitParam)) : 50;
+  const url = new URL(context.request.url);
+  const bypassCache = url.searchParams.get('refresh') === '1';
+  const limitParam = parseInt(url.searchParams.get('limit') || '50', 10);
+  const limit = Number.isFinite(limitParam) ? Math.max(1, Math.min(100, limitParam)) : 50;
 
-    const res = await db
-      .prepare(
-        `SELECT id, title_json, summary_json, content_json, category, article_date,
-                author, image_url, is_featured, read_time, created_at, updated_at
-         FROM news_articles
-         WHERE id != 'n-hossana-summit-chase'
-         ORDER BY article_date DESC, created_at DESC
-         LIMIT ?`
-      )
-      .bind(limit)
-      .all<NewsArticleRow>();
+  const { response } = await withPublicEdgeCache(
+    {
+      request: context.request,
+      cacheControl: NEWS_CACHE_CONTROL,
+      bypassCache,
+    },
+    async () => {
+      try {
+        const res = await db
+          .prepare(
+            `SELECT id, title_json, summary_json, content_json, category, article_date,
+                    author, image_url, is_featured, read_time, created_at, updated_at
+             FROM news_articles
+             WHERE id != 'n-hossana-summit-chase'
+             ORDER BY article_date DESC, created_at DESC
+             LIMIT ?`
+          )
+          .bind(limit)
+          .all<NewsArticleRow>();
 
-    const articles = (res.results || []).map(mapNewsRow);
+        const articles = (res.results || []).map(mapNewsRow);
 
-    return jsonResponse(
-      {
-        success: true,
-        source: 'cloudflare-d1',
-        count: articles.length,
-        articles,
-      },
-      200,
-      headers
-    );
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Failed to load news articles from D1.';
-    return errorResponse(message, 500, getPublicCorsHeaders('no-store'));
-  }
+        return jsonResponse(
+          {
+            success: true,
+            source: 'cloudflare-d1',
+            count: articles.length,
+            articles,
+          },
+          200,
+          getPublicCorsHeaders(NEWS_CACHE_CONTROL)
+        );
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : 'Failed to load news articles from D1.';
+        return errorResponse(message, 500, getPublicCorsHeaders('no-store'));
+      }
+    }
+  );
+
+  return response;
 }
 
 export async function onRequestPost(context: PagesContext) {
   const headers = getAuthenticatedCorsHeaders(context.request, context.env);
   const authResult = await requireAdminAuth(context.request, context.env);
   if (!authResult.ok) return authResult.response;
+
+  const rateLimited = enforceApiRateLimit(context.request, 'news-write', 60, 60_000, headers);
+  if (rateLimited) return rateLimited;
 
   const db = ensureDb(context.env);
   if (!db) {
@@ -120,7 +148,7 @@ export async function onRequestPost(context: PagesContext) {
 
   const parsed = await parseRequestJson<Record<string, unknown>>(context.request);
   if (!parsed.ok) {
-    return errorResponse(parsed.error, 400, headers);
+    return errorResponse(parsed.error, parsed.status, headers);
   }
   const body = parsed.data;
 
@@ -142,7 +170,15 @@ export async function onRequestPost(context: PagesContext) {
   const category = VALID_CATEGORIES.has(rawCategory) ? rawCategory : 'CLUB_NEWS';
   const articleDate = cleanString(body.date, 32) || new Date().toISOString().slice(0, 10);
   const author = cleanString(body.author, 128) || 'Club Administration';
-  const imageUrl = cleanString(body.imageUrl, 900000) || '';
+  const rawImageUrl = cleanString(body.imageUrl, 900000);
+  let imageUrl = '';
+  if (rawImageUrl) {
+    const safeImage = sanitizeImageUrl(rawImageUrl, 900000);
+    if (!safeImage) {
+      return errorResponse('Invalid article imageUrl scheme or format.', 400, headers);
+    }
+    imageUrl = safeImage;
+  }
   const isFeatured = toDbBool(body.isFeatured);
   const readTime = cleanString(body.readTime, 64) || '3 min read';
   const timestamp = nowIso();
@@ -191,9 +227,15 @@ export async function onRequestPost(context: PagesContext) {
       .bind(id)
       .first<NewsArticleRow>();
 
+    await invalidateEdgeCachePaths(context.request.url, [
+      ...NEWS_INVALIDATION_PATHS,
+      `/api/news/${encodeURIComponent(id)}`,
+    ]);
+
     return jsonResponse(
       {
         success: true,
+        cacheInvalidated: true,
         article: saved ? mapNewsRow(saved) : null,
       },
       201,

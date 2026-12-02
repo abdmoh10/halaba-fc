@@ -4,6 +4,7 @@
  * Prevents upstream third-party image CDN hostnames from appearing in client requests or HTML.
  */
 
+import { enforceApiRateLimit } from '../../cf-lib/rateLimit';
 import { toProxiedBadgeUrl } from '../../cf-lib/sportsdb';
 
 const BADGE_FILE_REGEX = /^[A-Za-z0-9_-]{1,120}\.(?:png|jpe?g|webp)$/i;
@@ -21,6 +22,12 @@ export async function onRequestOptions(): Promise<Response> {
 }
 
 export async function onRequestGet(context: { request: Request }): Promise<Response> {
+  const rateLimited = enforceApiRateLimit(context.request, 'club-badge-proxy', 120, 60_000, {
+    'Access-Control-Allow-Origin': '*',
+    'X-Content-Type-Options': 'nosniff',
+  });
+  if (rateLimited) return rateLimited;
+
   const url = new URL(context.request.url);
   const badgeFile = (url.searchParams.get('b') || '').trim();
   const teamQuery = (url.searchParams.get('team') || '').trim();
@@ -32,6 +39,7 @@ export async function onRequestGet(context: { request: Request }): Promise<Respo
       'Content-Type': 'application/json; charset=utf-8',
       'Access-Control-Allow-Origin': '*',
       'Cache-Control': 'public, max-age=86400, s-maxage=86400',
+      'X-Content-Type-Options': 'nosniff',
     };
 
     try {

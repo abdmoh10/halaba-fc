@@ -3,6 +3,7 @@ import { useClub } from '../context/ClubContext';
 import { Search, ChevronRight, Newspaper } from 'lucide-react';
 import { getLocalizedCategory } from '../utils/localization';
 import { ClubImages } from '../assets/images';
+import { getSafeImageUrl } from '../utils/url';
 
 interface NewsPageProps {
   onOpenArticleModal: (articleId: string) => void;
@@ -92,7 +93,7 @@ export const NewsPage: React.FC<NewsPageProps> = ({ onOpenArticleModal }) => {
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-0">
             <div className="lg:col-span-7 relative aspect-video lg:aspect-auto min-h-[300px] sm:min-h-[380px] overflow-hidden bg-neutral-950">
               <img
-                src={featuredArticle.imageUrl || ClubImages.matchAction}
+                src={getSafeImageUrl(featuredArticle.imageUrl) || ClubImages.matchAction}
                 alt="Featured Story"
                 loading="eager"
                 onError={(e) => {
@@ -158,7 +159,7 @@ export const NewsPage: React.FC<NewsPageProps> = ({ onOpenArticleModal }) => {
                   <div>
                     <div className="relative aspect-video overflow-hidden bg-neutral-950">
                       <img
-                        src={article.imageUrl || ClubImages.matchAction}
+                        src={getSafeImageUrl(article.imageUrl) || ClubImages.matchAction}
                         alt={title}
                         loading="lazy"
                         onError={(e) => {

@@ -5,11 +5,16 @@
  * Strictly filters and delivers ONLY fixtures and results involving Halaba City FC.
  */
 
+import { PagesContext } from '../../../cf-lib/d1';
+import { withPublicEdgeCache } from '../../../cf-lib/cache';
+import { enforceApiRateLimit } from '../../../cf-lib/rateLimit';
 import {
   parseSportsDbMatchStatus,
   resolveAuthoritativeEplVenue,
   toProxiedBadgeUrl,
 } from '../../../cf-lib/sportsdb';
+
+const LIVE_FIXTURES_CACHE_CONTROL = 'public, max-age=45, s-maxage=90, stale-while-revalidate=180';
 
 interface TeamInfo {
   id: string;
@@ -41,18 +46,19 @@ interface MatchFixture {
 let cachedHalabaFixtures: MatchFixture[] | null = null;
 let lastFixturesSyncTime = 0;
 
-export async function onRequestGet(): Promise<Response> {
+async function produceLiveFixturesResponse(bypassCache: boolean): Promise<Response> {
   const jsonHeaders = {
     'Content-Type': 'application/json',
     'Access-Control-Allow-Origin': '*',
-    'Cache-Control': 'public, max-age=60, s-maxage=60',
+    'Cache-Control': LIVE_FIXTURES_CACHE_CONTROL,
+    'X-Content-Type-Options': 'nosniff',
   };
 
   try {
     const now = Date.now();
     const hasLiveCached = Boolean(cachedHalabaFixtures?.some((m) => m.status === 'LIVE'));
     const cacheTtlMs = hasLiveCached ? 30000 : 180000;
-    if (cachedHalabaFixtures && cachedHalabaFixtures.length > 0 && now - lastFixturesSyncTime < cacheTtlMs) {
+    if (!bypassCache && cachedHalabaFixtures && cachedHalabaFixtures.length > 0 && now - lastFixturesSyncTime < cacheTtlMs) {
       return new Response(
         JSON.stringify({
           success: true,
@@ -564,9 +570,38 @@ export async function onRequestGet(): Promise<Response> {
         success: false,
         error: 'Failed to sync Halaba fixtures from live feed',
       }),
-      { status: 500, headers: jsonHeaders }
+      { status: 500, headers: { ...jsonHeaders, 'Cache-Control': 'no-store' } }
     );
   }
+}
+
+export async function onRequestGet(context?: PagesContext): Promise<Response> {
+  if (context?.request) {
+    const rateLimited = enforceApiRateLimit(context.request, 'fixtures-live', 120, 60_000, {
+      'Access-Control-Allow-Origin': '*',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    if (rateLimited) return rateLimited;
+  }
+
+  const url = context?.request ? new URL(context.request.url) : null;
+  const bypassCache = url?.searchParams.get('refresh') === '1';
+
+  if (context?.request) {
+    const canonicalUrl = `${url!.origin}/api/fixtures/live`;
+    const { response } = await withPublicEdgeCache(
+      {
+        request: context.request,
+        cacheControl: LIVE_FIXTURES_CACHE_CONTROL,
+        bypassCache,
+        cacheKeyUrl: canonicalUrl,
+      },
+      () => produceLiveFixturesResponse(bypassCache)
+    );
+    return response;
+  }
+
+  return produceLiveFixturesResponse(bypassCache);
 }
 
 export const onRequest = onRequestGet;

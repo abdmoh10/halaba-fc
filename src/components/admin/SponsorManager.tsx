@@ -26,46 +26,7 @@ import {
 } from 'lucide-react';
 import { NetVibeSvgEmblem } from '../NetVibeLogo';
 import { getSafeExternalUrl, getSafeImageUrl } from '../../utils/url';
-
-/**
- * Compresses & resizes uploaded poster image using HTML Canvas
- * Ensures data URLs fit comfortably in client storage quotas while maintaining crisp quality
- */
-const compressPosterImage = (file: File, maxDim = 1200): Promise<string> => {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = (readerEvent) => {
-      const img = new Image();
-      img.onload = () => {
-        let { width, height } = img;
-        if (width > maxDim || height > maxDim) {
-          if (width > height) {
-            height = Math.round((height * maxDim) / width);
-            width = maxDim;
-          } else {
-            width = Math.round((width * maxDim) / height);
-            height = maxDim;
-          }
-        }
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          resolve(readerEvent.target?.result as string);
-          return;
-        }
-        ctx.drawImage(img, 0, 0, width, height);
-        const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.88);
-        resolve(compressedDataUrl);
-      };
-      img.onerror = () => resolve(readerEvent.target?.result as string);
-      img.src = readerEvent.target?.result as string;
-    };
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
-  });
-};
+import { ACCEPT_RASTER_IMAGES, validateAndProcessImageFile } from '../../utils/fileUpload';
 
 export const SponsorManager: React.FC = () => {
   const {
@@ -136,19 +97,19 @@ export const SponsorManager: React.FC = () => {
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
-      if (file.size > 15 * 1024 * 1024) {
-        setUploadError('File size exceeds 15MB limit. Please select a smaller photo file.');
-        return;
-      }
       setUploadError(null);
       setIsUploading(true);
       try {
-        const dataUrl = await compressPosterImage(file);
+        const dataUrl = await validateAndProcessImageFile(file, {
+          maxBytes: 15 * 1024 * 1024,
+          maxDim: 1200,
+        });
         setImageUrl(dataUrl);
-      } catch {
-        setUploadError('Failed to read image file. Please try another image.');
+      } catch (err: any) {
+        setUploadError(err?.message || 'Failed to read image file. Please try another image.');
       } finally {
         setIsUploading(false);
+        e.target.value = '';
       }
     }
   };
@@ -157,17 +118,16 @@ export const SponsorManager: React.FC = () => {
     e.preventDefault();
     const file = e.dataTransfer.files?.[0];
     if (file) {
-      if (file.size > 15 * 1024 * 1024) {
-        setUploadError('File size exceeds 15MB limit. Please select a smaller photo file.');
-        return;
-      }
       setUploadError(null);
       setIsUploading(true);
       try {
-        const dataUrl = await compressPosterImage(file);
+        const dataUrl = await validateAndProcessImageFile(file, {
+          maxBytes: 15 * 1024 * 1024,
+          maxDim: 1200,
+        });
         setImageUrl(dataUrl);
-      } catch {
-        setUploadError('Failed to read image file. Please try another image.');
+      } catch (err: any) {
+        setUploadError(err?.message || 'Failed to read image file. Please try another image.');
       } finally {
         setIsUploading(false);
       }
@@ -654,7 +614,7 @@ export const SponsorManager: React.FC = () => {
                     <input
                       id="sponsor-file-upload-input"
                       type="file"
-                      accept="image/*"
+                      accept={ACCEPT_RASTER_IMAGES}
                       onChange={handleFileUpload}
                       className="hidden"
                     />
