@@ -31,6 +31,7 @@ import {
 } from '../utils/localization';
 import { formatTeamName } from '../utils/formatTeamName';
 import { getSafeImageUrl } from '../utils/url';
+import { getPageHref } from '../utils/seo';
 
 interface HomePageProps {
   onOpenMatchModal: (matchId: string) => void;
@@ -180,21 +181,31 @@ export const HomePage: React.FC<HomePageProps> = ({
               <span>{t.heroDonateBtn}</span>
             </button>
 
-            <button
-              onClick={() => setCurrentPage('membership')}
+            <a
+              href={getPageHref('membership')}
+              onClick={(e) => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                e.preventDefault();
+                setCurrentPage('membership');
+              }}
               className="px-6 py-3.5 rounded-xl btn-membership-join font-bold text-sm sm:text-base tracking-wide uppercase font-sports shadow-xl flex items-center gap-2 transform active:scale-95 transition-all"
             >
               <UserPlus className="w-5 h-5" />
               <span>{t.heroBtnJoin}</span>
-            </button>
+            </a>
 
-            <button
-              onClick={() => setCurrentPage('shop')}
+            <a
+              href={getPageHref('shop')}
+              onClick={(e) => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                e.preventDefault();
+                setCurrentPage('shop');
+              }}
               className="px-6 py-3.5 rounded-xl btn-shop-neutral font-bold text-sm sm:text-base tracking-wide uppercase font-sports flex items-center gap-2 transition-all hover:border-red-600/60"
             >
               <ShoppingBag className="w-5 h-5 text-red-400" />
               <span>{t.navShop}</span>
-            </button>
+            </a>
           </div>
 
           {/* 5. Big Auto Slide Bar of Sponsor Posters */}
@@ -308,12 +319,17 @@ export const HomePage: React.FC<HomePageProps> = ({
                   <ChevronRight className="w-3.5 h-3.5" />
                 </button>
 
-                <button
-                  onClick={() => setCurrentPage('fixtures')}
+                <a
+                  href={getPageHref('fixtures')}
+                  onClick={(e) => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                    e.preventDefault();
+                    setCurrentPage('fixtures');
+                  }}
                   className="text-xs text-neutral-400 hover:text-white transition-colors underline"
                 >
                   {t.allFixturesBtn}
-                </button>
+                </a>
               </div>
             </div>
             );
@@ -389,12 +405,17 @@ export const HomePage: React.FC<HomePageProps> = ({
                   <ChevronRight className="w-3.5 h-3.5" />
                 </button>
 
-                <button
-                  onClick={() => setCurrentPage('fixtures')}
+                <a
+                  href={getPageHref('fixtures')}
+                  onClick={(e) => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                    e.preventDefault();
+                    setCurrentPage('fixtures');
+                  }}
                   className="text-xs text-neutral-400 hover:text-white transition-colors underline"
                 >
                   {t.allFixturesBtn}
-                </button>
+                </a>
               </div>
             </div>
           )}
@@ -410,13 +431,18 @@ export const HomePage: React.FC<HomePageProps> = ({
             </h2>
             <p className="text-xs sm:text-sm text-neutral-400 mt-1">{t.newsSubtitle}</p>
           </div>
-          <button
-            onClick={() => setCurrentPage('news')}
+          <a
+            href={getPageHref('news')}
+            onClick={(e) => {
+              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+              e.preventDefault();
+              setCurrentPage('news');
+            }}
             className="flex items-center gap-1 text-xs sm:text-sm font-bold text-red-400 hover:text-red-300 uppercase tracking-wider font-sports"
           >
             <span>{language === 'am' ? 'ሁሉንም ይመልከቱ' : 'View All'}</span>
             <ArrowRight className="w-4 h-4" />
-          </button>
+          </a>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
@@ -535,13 +561,18 @@ export const HomePage: React.FC<HomePageProps> = ({
                 </button>
               </div>
 
-              <button
-                onClick={() => setCurrentPage('standings')}
+              <a
+                href={getPageHref('standings')}
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                  e.preventDefault();
+                  setCurrentPage('standings');
+                }}
                 className="text-xs sm:text-sm font-bold text-emerald-400 hover:text-emerald-300 flex items-center gap-1 uppercase tracking-wider font-sports px-2 py-1 cursor-pointer"
               >
                 <span>{t.fullStandingsBtn}</span>
                 <ArrowRight className="w-4 h-4" />
-              </button>
+              </a>
             </div>
           </div>
 
@@ -653,13 +684,18 @@ export const HomePage: React.FC<HomePageProps> = ({
             </p>
           </div>
 
-          <button
-            onClick={() => setCurrentPage('shop')}
+          <a
+            href={getPageHref('shop')}
+            onClick={(e) => {
+              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+              e.preventDefault();
+              setCurrentPage('shop');
+            }}
             className="self-start sm:self-auto inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-neutral-900 hover:bg-neutral-800 border border-neutral-700 text-white font-sports font-bold uppercase text-xs tracking-wider transition-all hover:border-red-600"
           >
             <span>{language === 'am' ? `ሙሉውን ሱቅ ይመልከቱ (${shopItems.length} እቃዎች)` : `Visit Full Shop (${shopItems.length} Items)`}</span>
             <ArrowRight className="w-4 h-4 text-red-400" />
-          </button>
+          </a>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -826,20 +862,30 @@ export const HomePage: React.FC<HomePageProps> = ({
             </p>
 
             <div className="pt-2 flex flex-wrap items-center gap-4">
-              <button
-                onClick={() => setCurrentPage('membership')}
+              <a
+                href={getPageHref('membership')}
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                  e.preventDefault();
+                  setCurrentPage('membership');
+                }}
                 className="px-6 py-3.5 rounded-xl btn-secondary-amber text-white font-bold text-sm sm:text-base uppercase tracking-wider font-sports shadow-xl flex items-center gap-2 transform active:scale-95 transition-all"
               >
                 <UserPlus className="w-5 h-5" />
                 <span>{t.joinNowBtn}</span>
-              </button>
+              </a>
 
-              <button
-                onClick={() => setCurrentPage('about')}
+              <a
+                href={getPageHref('about')}
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                  e.preventDefault();
+                  setCurrentPage('about');
+                }}
                 className="px-6 py-3.5 rounded-xl bg-neutral-900 hover:bg-neutral-800 text-neutral-200 border border-neutral-700 font-bold text-sm sm:text-base uppercase tracking-wider font-sports transition-colors"
               >
                 <span>{language === 'am' ? 'የክለቡን ታሪክ ይወቁ' : 'Learn Club History'}</span>
-              </button>
+              </a>
             </div>
           </div>
 

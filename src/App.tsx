@@ -1,4 +1,4 @@
-import React, { useState, useEffect, lazy, Suspense } from 'react';
+import React, { useEffect, lazy, Suspense } from 'react';
 import { ClubProvider, useClub } from './context/ClubContext';
 import { Navbar } from './components/Navbar';
 import { Footer } from './components/Footer';
@@ -43,12 +43,20 @@ const JerseyCheckoutModal = lazyWithRetry(() => import('./components/JerseyCheck
 const AppStoreInstallCard = lazyWithRetry(() => import('./components/pwa/AppStoreInstallCard').then((m) => ({ default: m.default || m.AppStoreInstallCard })));
 
 const MainApp: React.FC = () => {
-  const { currentPage, matches, news, isDossierOpen, closeDossier, isDonationModalOpen, isCheckoutModalOpen } = useClub();
+  const {
+    currentPage,
+    matches,
+    news,
+    selectedMatchId,
+    setSelectedMatchId,
+    selectedArticleId,
+    setSelectedArticleId,
+    isDossierOpen,
+    closeDossier,
+    isDonationModalOpen,
+    isCheckoutModalOpen,
+  } = useClub();
   const { isInstalled, isInstallModalOpen, openInstallModal, closeInstallModal } = usePWAInstall();
-
-  // Modals state
-  const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
-  const [selectedArticleId, setSelectedArticleId] = useState<string | null>(null);
 
   // Free Over-The-Air Update: Confirm update stability upon successful mount in native Capacitor apps
   useEffect(() => {

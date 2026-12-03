@@ -36,6 +36,11 @@ import {
 import { translations } from '../translations';
 import { ClubImages } from '../assets/images';
 import { getIdbItem, setIdbItem, createThumbnail } from '../utils/idb';
+import {
+  applyPageSeoMetadata,
+  getPagePath,
+  shouldUseCleanPaths,
+} from '../utils/seo';
 
 export type PageRoute = 'home' | 'fixtures' | 'standings' | 'news' | 'membership' | 'shop' | 'about' | 'contact' | 'admin';
 export type StandingsUpdateMode = 'automatic' | 'manual';
@@ -630,23 +635,37 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const setCurrentPage = useCallback((page: PageRoute) => {
     setCurrentPageState(page);
     if (typeof window !== 'undefined') {
-      const cleanPath = window.location.pathname.replace(/^\/+|\/+$/g, '').toLowerCase() as PageRoute;
-      const basePath = validPages.includes(cleanPath) ? '/' : window.location.pathname;
-      if (page === 'home') {
-        if (window.location.hash || validPages.includes(cleanPath)) {
-          history.replaceState(null, '', basePath + window.location.search);
+      if (shouldUseCleanPaths()) {
+        const targetPath = getPagePath(page);
+        if (window.location.pathname !== targetPath || window.location.hash) {
+          history.pushState(null, '', targetPath + window.location.search);
         }
       } else {
-        if (validPages.includes(cleanPath) && cleanPath !== page) {
-          history.replaceState(null, '', '/' + window.location.search);
+        const cleanPath = window.location.pathname.replace(/^\/+|\/+$/g, '').toLowerCase() as PageRoute;
+        const basePath = validPages.includes(cleanPath) ? '/' : window.location.pathname;
+        if (page === 'home') {
+          if (window.location.hash || validPages.includes(cleanPath)) {
+            history.replaceState(null, '', basePath + window.location.search);
+          }
+        } else {
+          if (validPages.includes(cleanPath) && cleanPath !== page) {
+            history.replaceState(null, '', '/' + window.location.search);
+          }
+          window.location.hash = page;
         }
-        window.location.hash = page;
       }
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   }, []);
 
   useEffect(() => {
+    if (typeof window !== 'undefined' && shouldUseCleanPaths() && window.location.hash) {
+      const hashPage = window.location.hash.replace(/^#\/?/, '').split('?')[0].toLowerCase() as PageRoute;
+      if (validPages.includes(hashPage)) {
+        history.replaceState(null, '', getPagePath(hashPage) + window.location.search);
+      }
+    }
+
     const syncFromLocation = () => {
       setCurrentPageState(resolvePageFromLocation());
     };
@@ -657,29 +676,6 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
       window.removeEventListener('popstate', syncFromLocation);
     };
   }, []);
-
-  useEffect(() => {
-    if (typeof document === 'undefined') return;
-    const pageTitles: Record<PageRoute, string> = {
-      home: 'HALABA City FC (ሀላባ ከተማ እግርኳስ ክለብ) - Official Club Website',
-      standings: 'League Standings & Table (ደረጃ) - HALABA City FC | ሀላባ ከተማ',
-      fixtures: 'Fixtures & Live Results (ጨዋታዎች) - HALABA City FC | ሀላባ ከተማ',
-      news: 'Club News & Updates (ዜናዎች) - HALABA City FC | ሀላባ ከተማ',
-      membership: 'Supporter Membership (አባልነት) - HALABA City FC | ሀላባ ከተማ',
-      shop: 'Official Club Shop (የክለብ ሱቅ) - HALABA City FC | ሀላባ ከተማ',
-      about: 'Squad, Staff & Club History (ስለ ክለቡ) - HALABA City FC | ሀላባ ከተማ',
-      contact: 'Contact Us (ያግኙን) - HALABA City FC | ሀላባ ከተማ',
-      admin: 'Club Admin Portal - HALABA City FC',
-    };
-    document.title = pageTitles[currentPage] || pageTitles.home;
-
-    const canonicalEl = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
-    if (canonicalEl) {
-      canonicalEl.href = currentPage === 'home' || currentPage === 'admin'
-        ? 'https://halabacitysc.com/'
-        : `https://halabacitysc.com/${currentPage}`;
-    }
-  }, [currentPage]);
 
   // Admin Auth using Firebase Authentication with Custom Claims & Verified Role
   const [adminUser, setAdminUser] = useState<User | null>(null);
@@ -2330,6 +2326,34 @@ export const ClubProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
     return initialShopItems;
   });
+
+  // Dynamic route-aware SEO meta tags, OpenGraph/Twitter cards, canonical link & Schema.org JSON-LD
+  useEffect(() => {
+    const selectedArticle = selectedArticleId ? news.find((n) => n.id === selectedArticleId) || null : null;
+    const selectedMatch = selectedMatchId ? matches.find((m) => m.id === selectedMatchId) || null : null;
+    applyPageSeoMetadata({
+      page: currentPage,
+      language,
+      matches,
+      standings,
+      news,
+      shopItems,
+      clubInfo,
+      selectedArticle,
+      selectedMatch,
+    });
+  }, [
+    currentPage,
+    language,
+    matches,
+    standings,
+    news,
+    shopItems,
+    clubInfo,
+    selectedArticleId,
+    selectedMatchId,
+  ]);
+
   const [isProductsLoading, setIsProductsLoading] = useState<boolean>(false);
   const [productsSyncError, setProductsSyncError] = useState<string | null>(null);
   const hasLoadedProductsRef = useRef<boolean>(false);

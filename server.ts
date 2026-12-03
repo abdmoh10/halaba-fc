@@ -14,6 +14,13 @@ import {
 import { isAuthorizedClubAdmin, verifyFirebaseIdToken } from './cf-lib/firebaseAuth';
 import { sanitizeImageUrl } from './cf-lib/d1';
 import { checkSlidingRateLimit } from './cf-lib/rateLimit';
+import {
+  applySeoToHtmlString,
+  buildEdgeSeoOutput,
+  generateDynamicSitemapXml,
+  loadEdgeClubSnapshot,
+  resolveEdgeRoute,
+} from './cf-lib/seo';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1541,12 +1548,37 @@ async function startServer() {
   app.get('/api/fixtures/live', publicProxyRateLimit, handleFixturesLive);
   app.get('/api/fixtures/sportsdb', publicProxyRateLimit, handleFixturesLive);
 
+  // Dynamic Sitemap.xml in Node/Express
+  app.get('/sitemap.xml', async (_req: Request, res: Response) => {
+    try {
+      const xml = await generateDynamicSitemapXml(null);
+      res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=1800');
+      res.status(200).send(xml);
+    } catch {
+      res.status(500).send('');
+    }
+  });
+
   // Vite Integration
   const isProduction = process.env.NODE_ENV === 'production';
   if (isProduction && !process.env.VITE_DEV) {
-    app.use(express.static(path.join(__dirname, 'dist')));
-    app.get('*', (req: Request, res: Response) => {
-      res.sendFile(path.join(__dirname, 'dist', 'index.html'));
+    app.use(express.static(path.join(__dirname, 'dist'), { index: false }));
+    app.get('*', async (req: Request, res: Response) => {
+      try {
+        const htmlPath = path.join(__dirname, 'dist', 'index.html');
+        const rawHtml = fs.readFileSync(htmlPath, 'utf8');
+        const { route, isKnownPublicRoute, isAdminRoute } = resolveEdgeRoute(req.path);
+        const snapshot = await loadEdgeClubSnapshot(null, { includeProducts: route === 'shop' });
+        const seo = buildEdgeSeoOutput(route, isKnownPublicRoute, isAdminRoute, snapshot);
+        if (isAdminRoute || !isKnownPublicRoute) {
+          res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+        }
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.status(200).send(applySeoToHtmlString(rawHtml, seo));
+      } catch {
+        res.sendFile(path.join(__dirname, 'dist', 'index.html'));
+      }
     });
   } else {
     // Disable HMR in middleware mode to avoid conflicting WebSocket servers and crashes in dev environment

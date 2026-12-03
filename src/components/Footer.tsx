@@ -11,11 +11,16 @@ import {
   Send
 } from 'lucide-react';
 import { getSafeExternalUrl } from '../utils/url';
+import { getPageHref } from '../utils/seo';
 
 export const Footer: React.FC = () => {
   const { t, language, setCurrentPage, clubInfo } = useClub();
 
-  const handleNav = (p: PageRoute) => {
+  const handleNav = (p: PageRoute, e: React.MouseEvent<HTMLAnchorElement>) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+      return;
+    }
+    e.preventDefault();
     setCurrentPage(p);
   };
 
@@ -67,67 +72,85 @@ export const Footer: React.FC = () => {
             </h3>
             <ul className="space-y-2 text-sm">
               <li>
-                <button
-                  onClick={() => handleNav('fixtures')}
+                <a
+                  href={getPageHref('fixtures')}
+                  onClick={(e) => handleNav('fixtures', e)}
                   className="hover:text-red-400 transition-colors flex items-center gap-2"
                 >
                   <span className="w-1.5 h-1.5 bg-red-500 rounded-full" />
                   {t.navFixtures}
-                </button>
+                </a>
               </li>
               <li>
-                <button
-                  onClick={() => handleNav('standings')}
+                <a
+                  href={getPageHref('standings')}
+                  onClick={(e) => handleNav('standings', e)}
                   className="hover:text-red-400 transition-colors flex items-center gap-2"
                 >
                   <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full" />
                   {t.navStandings}
-                </button>
+                </a>
               </li>
               <li>
-                <button
-                  onClick={() => handleNav('news')}
+                <a
+                  href={getPageHref('news')}
+                  onClick={(e) => handleNav('news', e)}
                   className="hover:text-red-400 transition-colors flex items-center gap-2"
                 >
                   <span className="w-1.5 h-1.5 bg-amber-500 rounded-full" />
                   {t.navNews}
-                </button>
+                </a>
               </li>
               <li>
-                <button
-                  onClick={() => handleNav('membership')}
+                <a
+                  href={getPageHref('shop')}
+                  onClick={(e) => handleNav('shop', e)}
+                  className="hover:text-red-400 transition-colors flex items-center gap-2"
+                >
+                  <span className="w-1.5 h-1.5 bg-red-400 rounded-full" />
+                  {t.navShop}
+                </a>
+              </li>
+              <li>
+                <a
+                  href={getPageHref('membership')}
+                  onClick={(e) => handleNav('membership', e)}
                   className="hover:text-red-400 transition-colors flex items-center gap-2"
                 >
                   <span className="w-1.5 h-1.5 bg-red-500 rounded-full" />
                   {t.navMembership}
-                </button>
+                </a>
               </li>
               <li>
-                <button
-                  onClick={() => handleNav('about')}
+                <a
+                  href={getPageHref('about')}
+                  onClick={(e) => handleNav('about', e)}
                   className="hover:text-red-400 transition-colors flex items-center gap-2"
                 >
                   <span className="w-1.5 h-1.5 bg-neutral-500 rounded-full" />
                   {t.navAbout}
-                </button>
+                </a>
               </li>
               <li>
-                <button
-                  onClick={() => handleNav('contact')}
+                <a
+                  href={getPageHref('contact')}
+                  onClick={(e) => handleNav('contact', e)}
                   className="hover:text-red-400 transition-colors flex items-center gap-2"
                 >
                   <span className="w-1.5 h-1.5 bg-neutral-500 rounded-full" />
                   {t.navContact}
-                </button>
+                </a>
               </li>
               <li>
-                <button
-                  onClick={() => handleNav('admin')}
+                <a
+                  href={getPageHref('admin')}
+                  rel="nofollow"
+                  onClick={(e) => handleNav('admin', e)}
                   className="hover:text-amber-400 transition-colors flex items-center gap-2 text-neutral-400 text-xs mt-3 pt-2 border-t border-neutral-900"
                 >
                   <span className="w-1.5 h-1.5 bg-amber-400 rounded-full" />
                   {t.navAdmin} {t.authorizedStaff}
-                </button>
+                </a>
               </li>
             </ul>
           </div>

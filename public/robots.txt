@@ -1,4 +1,7 @@
 User-agent: *
 Allow: /
+Allow: /api/club-badge
+Disallow: /admin
+Disallow: /api/
 
 Sitemap: https://halabacitysc.com/sitemap.xml

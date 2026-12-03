@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useClub, PageRoute } from '../context/ClubContext';
 import { HalabaCrest } from './HalabaCrest';
 import { Language } from '../types';
+import { getPageHref } from '../utils/seo';
 import {
   Menu,
   X,
@@ -41,7 +42,11 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenInstallModal, isInstalled 
     { id: 'contact', label: t.navContact, icon: <Phone className="w-4 h-4" /> },
   ];
 
-  const handleNavClick = (page: PageRoute) => {
+  const handleNavClick = (page: PageRoute, e?: React.MouseEvent<HTMLElement>) => {
+    if (e && (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0)) {
+      return;
+    }
+    e?.preventDefault();
     setCurrentPage(page);
     setMobileMenuOpen(false);
   };
@@ -94,8 +99,10 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenInstallModal, isInstalled 
             <span>{t.clubDossierBtn}</span>
           </button>
 
-          <button
-            onClick={() => handleNavClick('admin')}
+          <a
+            href={getPageHref('admin')}
+            rel="nofollow"
+            onClick={(e) => handleNavClick('admin', e)}
             className={`flex items-center gap-1.5 px-2 py-0.5 rounded text-xs transition-colors ${
               currentPage === 'admin'
                 ? 'bg-red-700 text-white font-medium'
@@ -107,7 +114,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenInstallModal, isInstalled 
             {isAdminLoggedIn && (
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" title={t.active} />
             )}
-          </button>
+          </a>
         </div>
       </div>
 
@@ -115,8 +122,9 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenInstallModal, isInstalled 
       <div className="w-full px-3 sm:px-4">
         <div className="flex items-center justify-between h-20 gap-2 xl:gap-3">
           {/* Brand Logo & Name */}
-          <button
-            onClick={() => handleNavClick('home')}
+          <a
+            href={getPageHref('home')}
+            onClick={(e) => handleNavClick('home', e)}
             className="flex items-center gap-2.5 group text-left focus:outline-none shrink-0"
             aria-label="HALABA City FC Home"
           >
@@ -131,17 +139,19 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenInstallModal, isInstalled 
                 <span className="text-amber-400">{language === 'am' ? 'ይፋዊ ድረ-ገጽ' : 'Berberewochu'}</span>
               </span>
             </div>
-          </button>
+          </a>
 
           {/* Desktop Navigation Links */}
-          <nav className="hidden xl:flex items-center flex-1 min-w-0 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <nav aria-label="Primary Navigation" className="hidden xl:flex items-center flex-1 min-w-0 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             <div className="flex items-center gap-0.5 2xl:gap-1 mx-auto">
               {navItems.map((item) => {
                 const isActive = currentPage === item.id;
                 return (
-                  <button
+                  <a
                     key={item.id}
-                    onClick={() => handleNavClick(item.id)}
+                    href={getPageHref(item.id)}
+                    onClick={(e) => handleNavClick(item.id, e)}
+                    aria-current={isActive ? 'page' : undefined}
                     className={`px-1.5 2xl:px-3 py-2 rounded-md text-xs 2xl:text-sm font-semibold transition-all duration-150 flex items-center gap-1 whitespace-nowrap shrink-0 ${
                       isActive
                         ? 'bg-red-600 text-white shadow-md shadow-red-900/40'
@@ -149,7 +159,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenInstallModal, isInstalled 
                     }`}
                   >
                     {item.label}
-                  </button>
+                  </a>
                 );
               })}
             </div>
@@ -207,13 +217,14 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenInstallModal, isInstalled 
             </button>
 
             {/* Become a Member CTA */}
-            <button
-              onClick={() => handleNavClick('membership')}
+            <a
+              href={getPageHref('membership')}
+              onClick={(e) => handleNavClick('membership', e)}
               className="px-2.5 2xl:px-4 py-2 rounded-md btn-membership-join font-bold text-xs 2xl:text-sm tracking-wide shadow-md shadow-red-950/60 hover:shadow-red-800/40 transition-all transform active:scale-95 flex items-center gap-1.5 font-sports uppercase whitespace-nowrap shrink-0"
             >
               <UserPlus className="w-4 h-4" />
               <span>{t.navJoinBtn}</span>
-            </button>
+            </a>
           </div>
 
           {/* Mobile Menu Button */}
@@ -270,9 +281,11 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenInstallModal, isInstalled 
             {navItems.map((item) => {
               const isActive = currentPage === item.id;
               return (
-                <button
+                <a
                   key={item.id}
-                  onClick={() => handleNavClick(item.id)}
+                  href={getPageHref(item.id)}
+                  onClick={(e) => handleNavClick(item.id, e)}
+                  aria-current={isActive ? 'page' : undefined}
                   className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-base font-semibold text-left transition-colors ${
                     isActive
                       ? 'bg-red-600 text-white'
@@ -281,7 +294,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenInstallModal, isInstalled 
                 >
                   <span className={isActive ? 'text-white' : 'text-neutral-400'}>{item.icon}</span>
                   <span>{item.label}</span>
-                </button>
+                </a>
               );
             })}
 
@@ -298,8 +311,10 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenInstallModal, isInstalled 
               </button>
             )}
 
-            <button
-              onClick={() => handleNavClick('admin')}
+            <a
+              href={getPageHref('admin')}
+              rel="nofollow"
+              onClick={(e) => handleNavClick('admin', e)}
               className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-semibold text-left transition-colors ${
                 currentPage === 'admin'
                   ? 'bg-red-950 text-red-200 border border-red-800'
@@ -311,17 +326,18 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenInstallModal, isInstalled 
               {isAdminLoggedIn && (
                 <span className="ml-auto text-xs text-emerald-400 font-normal">{t.active}</span>
               )}
-            </button>
+            </a>
           </div>
 
           <div className="pt-2 space-y-2">
-            <button
-              onClick={() => handleNavClick('membership')}
+            <a
+              href={getPageHref('membership')}
+              onClick={(e) => handleNavClick('membership', e)}
               className="w-full py-3 px-4 rounded-lg btn-membership-join text-white font-bold text-center tracking-wide shadow-lg uppercase font-sports flex items-center justify-center gap-2"
             >
               <UserPlus className="w-5 h-5" />
               <span>{t.navJoinBtn}</span>
-            </button>
+            </a>
           </div>
         </div>
       )}

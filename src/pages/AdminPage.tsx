@@ -1812,7 +1812,7 @@ export const AdminPage: React.FC = () => {
                 <div className="flex items-center gap-3">
                   <img
                     src={getSafeImageUrl(item.imageUrl) || ClubImages.matchAction}
-                    alt=""
+                    alt={item.title.en || 'News article thumbnail'}
                     onError={(e) => {
                       (e.currentTarget as HTMLImageElement).src = ClubImages.matchAction;
                     }}
