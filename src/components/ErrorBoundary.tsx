@@ -32,6 +32,9 @@ export class ErrorBoundary extends Component<Props, State> {
       error?.message &&
       (error.message.includes('dynamically imported module') ||
         error.message.includes('Loading chunk') ||
+        error.message.includes("reading 'useState'") ||
+        error.message.includes("reading 'useEffect'") ||
+        error.message.includes("reading 'useContext'") ||
         error.name === 'ChunkLoadError')
     ) {
       try {

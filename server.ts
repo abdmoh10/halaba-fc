@@ -1591,6 +1591,14 @@ async function startServer() {
       },
       appType: 'spa',
     });
+    // Wait until Vite's background optimizeDeps finishes committing _metadata.json before accepting requests
+    const viteMetaPath = path.join(__dirname, 'node_modules', '.vite', 'deps', '_metadata.json');
+    await vite.transformRequest('/node_modules/.vite/deps/react.js').catch(() => {});
+    for (let attempt = 0; attempt < 40 && !fs.existsSync(viteMetaPath); attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    vite.moduleGraph.invalidateAll();
+    await vite.warmupRequest('/src/main.tsx');
     app.use(vite.middlewares);
   }
 

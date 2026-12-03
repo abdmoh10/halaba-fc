@@ -24,14 +24,14 @@ export const initialClubInfo: ClubInfo = {
   },
   contact: {
     address: 'Halaba Stadium Sports Complex, Main Boulevard, Halaba Kulito, Ethiopia',
-    phone: '+251 46 226 0192 / +251 91 688 4422',
-    email: 'info@halabacityfc.et',
+    phone: '0465560886 / 0979949740',
+    email: 'info@halabacitysc.com',
     mediaEmail: 'press@halabacityfc.et',
     ticketOffice: 'tickets@halabacityfc.et',
     hours: 'Monday – Friday: 8:30 AM – 5:30 PM (Matchdays: 7:00 AM – 7:00 PM)',
   },
   socials: {
-    facebook: 'https://facebook.com/halabacityfc.official',
+    facebook: 'https://www.facebook.com/halabasportt/',
     telegram: 'https://t.me/halabacityfc',
     youtube: 'https://youtube.com/@halabacityfc',
     twitter: 'https://x.com/halabacityfc',

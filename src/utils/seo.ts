@@ -20,8 +20,10 @@ export type SeoPageRoute =
   | 'admin';
 
 export const SITE_ORIGIN = 'https://halabacitysc.com';
-export const DEFAULT_OG_IMAGE = `${SITE_ORIGIN}/pwa-512x512.png`;
+export const DEFAULT_CLUB_LOGO = `${SITE_ORIGIN}/pwa-512x512.png`;
 export const HERO_OG_IMAGE = `${SITE_ORIGIN}/images/halaba_stadium_hero.webp`;
+export const DEFAULT_OG_IMAGE = HERO_OG_IMAGE;
+export const OFFICIAL_FACEBOOK_URL = 'https://www.facebook.com/halabasportt/';
 
 const VALID_ROUTE_SET = new Set<string>([
   'home',
@@ -147,9 +149,9 @@ interface RouteMetaText {
 const ROUTE_META: Record<SeoPageRoute, RouteMetaText> = {
   home: {
     title: {
-      en: 'HALABA City FC | ሀላባ ከተማ እግርኳስ ክለብ — Official Website',
-      am: 'ሀላባ ከተማ እግርኳስ ክለብ (በርበሬዎቹ) | HALABA City FC',
-      om: 'HALABA City FC | Kilabii Kubbaa Miilaa Magaalaa Halaabaa',
+      en: 'Halaba City FC (Halaba Ketema) | Official Website — ሀላባ ከተማ እግርኳስ ክለብ',
+      am: 'ሀላባ ከተማ እግርኳስ ክለብ (በርበሬዎቹ) | Halaba City FC Official Website',
+      om: 'Halaba City FC (Halaba Ketema) | Marsariitii Idilee',
     },
     description: {
       en: 'Official site of HALABA City FC (ሀላባ ከተማ / በርበሬዎቹ). Live Ethiopian Premier League fixtures, standings (ደረጃ), news, kits & fan membership.',
@@ -315,12 +317,17 @@ export function buildDynamicJsonLdGraph(params: SeoParams): Record<string, unkno
   const canonicalUrl = getCanonicalUrl(page);
   const meta = ROUTE_META[page] || ROUTE_META.home;
 
-  const sameAs = [
-    clubInfo.socials?.facebook,
-    clubInfo.socials?.telegram,
-    clubInfo.socials?.youtube,
-    clubInfo.socials?.twitter,
-  ].filter((u): u is string => typeof u === 'string' && /^https?:\/\//i.test(u));
+  const sameAs = Array.from(
+    new Set([
+      OFFICIAL_FACEBOOK_URL,
+      ...[
+        clubInfo.socials?.facebook,
+        clubInfo.socials?.telegram,
+        clubInfo.socials?.youtube,
+        clubInfo.socials?.twitter,
+      ].filter((u): u is string => typeof u === 'string' && /^https?:\/\//i.test(u)),
+    ])
+  );
 
   const halabaStanding = standings.find(
     (s) => s.isHalaba || s.teamId === 'halaba' || s.teamName.toLowerCase().includes('halaba')
@@ -329,49 +336,43 @@ export function buildDynamicJsonLdGraph(params: SeoParams): Record<string, unkno
   const sportsTeamNode: Record<string, unknown> = {
     '@type': 'SportsTeam',
     '@id': `${SITE_ORIGIN}/#team`,
-    name: clubInfo.name || 'HALABA City FC',
+    name: 'Halaba City FC',
     alternateName: [
-      'ሀላባ ከተማ እግርኳስ ክለብ',
-      'ሀላባ ከተማ እግር ኳስ ክለብ',
-      'ሀላባ ከተማ',
-      'በርበሬዎቹ',
-      'Berberewochu',
-      'Halaba Ketema FC',
+      'Halaba Ketema',
       'Halaba City SC',
-      'Kilabii Kubbaa Miilaa Magaalaa Halaabaa',
+      'Alaba Ketema',
+      'ሀላባ ከተማ እግርኳስ ክለብ',
+      'በርበሬዎቹ',
     ],
-    sport: 'Football',
     url: `${SITE_ORIGIN}/`,
+    logo: DEFAULT_CLUB_LOGO,
+    image: HERO_OG_IMAGE,
+    sport: 'Football',
     foundingDate: String(clubInfo.founded || 1966),
     memberOf: {
       '@type': 'SportsOrganization',
       name: 'Ethiopian Premier League',
     },
-    logo: {
-      '@type': 'ImageObject',
-      url: DEFAULT_OG_IMAGE,
-      width: 512,
-      height: 512,
-    },
-    image: HERO_OG_IMAGE,
     location: {
       '@type': 'StadiumOrArena',
       name: clubInfo.stadium?.name || 'Halaba Stadium',
       address: {
         '@type': 'PostalAddress',
         addressLocality: clubInfo.stadium?.city || 'Halaba Kulito',
-        addressRegion: clubInfo.stadium?.region || 'Central Ethiopia Regional State',
+        addressRegion: 'Central Ethiopia Region',
         addressCountry: 'ET',
       },
     },
-    ...(sameAs.length > 0 ? { sameAs } : {}),
+    telephone: clubInfo.contact?.phone || '0465560886 / 0979949740',
+    email: clubInfo.contact?.email || 'info@halabacitysc.com',
+    sameAs,
   };
 
   const websiteNode: Record<string, unknown> = {
     '@type': 'WebSite',
     '@id': `${SITE_ORIGIN}/#website`,
-    name: 'HALABA City FC',
-    alternateName: ['ሀላባ ከተማ እግርኳስ ክለብ', 'በርበሬዎቹ'],
+    name: 'Halaba City FC Official Website',
+    alternateName: 'Halaba Ketema',
     inLanguage: ['en', 'am', 'om'],
     url: `${SITE_ORIGIN}/`,
     publisher: { '@id': `${SITE_ORIGIN}/#team` },

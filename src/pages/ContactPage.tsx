@@ -56,7 +56,7 @@ export const ContactPage: React.FC = () => {
     : clubInfo.contact.hours;
 
   const telegramUrl = getSafeExternalUrl(clubInfo.socials.telegram);
-  const facebookUrl = getSafeExternalUrl(clubInfo.socials.facebook);
+  const facebookUrl = getSafeExternalUrl(clubInfo.socials.facebook) || 'https://www.facebook.com/halabasportt/';
   const youtubeUrl = getSafeExternalUrl(clubInfo.socials.youtube);
   const twitterUrl = getSafeExternalUrl(clubInfo.socials.twitter);
 
@@ -167,7 +167,7 @@ export const ContactPage: React.FC = () => {
                 <a
                   href={facebookUrl}
                   target="_blank"
-                  rel="noopener noreferrer"
+                  rel="me noopener noreferrer"
                   className="p-3 rounded-xl bg-neutral-950 border border-neutral-800 hover:border-blue-500/50 flex items-center justify-between text-xs font-semibold text-neutral-200 hover:text-white transition-colors"
                 >
                   <span>Facebook</span>

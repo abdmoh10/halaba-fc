@@ -242,19 +242,14 @@ export async function loadEdgeClubSnapshot(
   options: { includeProducts?: boolean } = {}
 ): Promise<EdgeClubSnapshot> {
   const snapshot: EdgeClubSnapshot = {
-    clubName: 'HALABA City FC',
+    clubName: 'Halaba City FC',
     stadiumName: 'Halaba Stadium',
     city: 'Halaba Kulito',
-    region: 'Central Ethiopia Regional State',
-    phone: '+251 46 226 0192',
-    email: 'info@halabacityfc.et',
+    region: 'Central Ethiopia Region',
+    phone: '0465560886 / 0979949740',
+    email: 'info@halabacitysc.com',
     address: 'Halaba Stadium Sports Complex, Main Boulevard, Halaba Kulito, Ethiopia',
-    sameAs: [
-      'https://facebook.com/halabacityfc.official',
-      'https://t.me/halabacityfc',
-      'https://youtube.com/@halabacityfc',
-      'https://x.com/halabacityfc',
-    ],
+    sameAs: ['https://www.facebook.com/halabasportt/'],
     liveMatch: null,
     nextMatch: FALLBACK_NEXT_MATCH,
     upcomingMatches: [FALLBACK_NEXT_MATCH],
@@ -574,10 +569,10 @@ export function buildEdgeSeoOutput(
 
   const routeMetaMap: Record<EdgeSeoRoute, { title: string; description: string; breadcrumb: string }> = {
     home: {
-      title: 'HALABA City FC | ሀላባ ከተማ እግርኳስ ክለብ — Official Website',
+      title: 'Halaba City FC (Halaba Ketema) | Official Website — ሀላባ ከተማ እግርኳስ ክለብ',
       description: featuredMatch
-        ? `Official HALABA City FC (ሀላባ ከተማ / በርበሬዎቹ) site. Next match: ${featuredMatch.homeName} vs ${featuredMatch.awayName} (${featuredMatch.date}), EPL table, news & kits.`
-        : 'Official site of HALABA City FC (ሀላባ ከተማ / በርበሬዎቹ). Live Ethiopian Premier League fixtures, standings (ደረጃ), news, kits & fan membership.',
+        ? `Official website of Halaba City FC (Halaba Ketema / ሀላባ ከተማ / በርበሬዎቹ). Next match: ${featuredMatch.homeName} vs ${featuredMatch.awayName} (${featuredMatch.date}), EPL table, news & kits.`
+        : 'Official website of Halaba City FC (Halaba Ketema / ሀላባ ከተማ እግርኳስ ክለብ / በርበሬዎቹ). Ethiopian Premier League fixtures, standings (ደረጃ), news, kits & membership.',
       breadcrumb: 'Home',
     },
     fixtures: {
@@ -646,52 +641,50 @@ export function buildEdgeSeoOutput(
     };
   }
 
+  const resolvedSameAs = Array.from(
+    new Set(['https://www.facebook.com/halabasportt/', ...snapshot.sameAs])
+  );
+
   const graph: Array<Record<string, unknown>> = [
     {
       '@type': 'SportsTeam',
       '@id': `${CANONICAL_ORIGIN}/#team`,
-      name: snapshot.clubName,
+      name: 'Halaba City FC',
       alternateName: [
-        'ሀላባ ከተማ እግርኳስ ክለብ',
-        'ሀላባ ከተማ እግር ኳስ ክለብ',
-        'ሀላባ ከተማ',
-        'በርበሬዎቹ',
-        'Berberewochu',
-        'Halaba Ketema FC',
+        'Halaba Ketema',
         'Halaba City SC',
-        'Kilabii Kubbaa Miilaa Magaalaa Halaabaa',
+        'Alaba Ketema',
+        'ሀላባ ከተማ እግርኳስ ክለብ',
+        'በርበሬዎቹ',
       ],
-      sport: 'Football',
       url: `${CANONICAL_ORIGIN}/`,
+      logo: DEFAULT_SITE_LOGO,
+      image: DEFAULT_HERO_IMAGE,
+      sport: 'Football',
       foundingDate: '1966',
       memberOf: {
         '@type': 'SportsOrganization',
         name: 'Ethiopian Premier League',
       },
-      logo: {
-        '@type': 'ImageObject',
-        url: DEFAULT_SITE_LOGO,
-        width: 512,
-        height: 512,
-      },
-      image: DEFAULT_HERO_IMAGE,
       location: {
         '@type': 'StadiumOrArena',
         name: snapshot.stadiumName,
         address: {
           '@type': 'PostalAddress',
           addressLocality: snapshot.city,
-          addressRegion: snapshot.region,
+          addressRegion: 'Central Ethiopia Region',
           addressCountry: 'ET',
         },
       },
-      sameAs: snapshot.sameAs,
+      telephone: snapshot.phone || '0465560886 / 0979949740',
+      email: snapshot.email || 'info@halabacitysc.com',
+      sameAs: resolvedSameAs,
     },
     {
       '@type': 'WebSite',
       '@id': `${CANONICAL_ORIGIN}/#website`,
-      name: 'HALABA City FC',
-      alternateName: ['ሀላባ ከተማ እግርኳስ ክለብ', 'በርበሬዎቹ'],
+      name: 'Halaba City FC Official Website',
+      alternateName: 'Halaba Ketema',
       inLanguage: ['en', 'am', 'om'],
       url: `${CANONICAL_ORIGIN}/`,
       publisher: { '@id': `${CANONICAL_ORIGIN}/#team` },
@@ -886,7 +879,7 @@ export function buildEdgeSeoOutput(
     ${newsHtml ? `<section><h2>Latest Club News &amp; Updates</h2><ul>${newsHtml}</ul></section>` : ''}
     ${productsHtml}
     <footer class="border-t border-neutral-800 pt-4 text-xs text-neutral-400">
-      <p>${escapeHtml(snapshot.clubName)} — ${escapeHtml(snapshot.stadiumName)}, ${escapeHtml(snapshot.city)}, Ethiopia • ${escapeHtml(snapshot.phone)} • ${escapeHtml(snapshot.email)}</p>
+      <p>${escapeHtml(snapshot.clubName)} — ${escapeHtml(snapshot.stadiumName)}, ${escapeHtml(snapshot.city)}, Ethiopia • ${escapeHtml(snapshot.phone)} • ${escapeHtml(snapshot.email)} • <a href="https://www.facebook.com/halabasportt/" rel="me noopener noreferrer">Official Facebook</a></p>
     </footer>
   </main>
 </div>`.trim();
@@ -897,7 +890,7 @@ export function buildEdgeSeoOutput(
     robots,
     canonicalUrl,
     ogType: 'website',
-    ogImage: DEFAULT_SITE_LOGO,
+    ogImage: DEFAULT_HERO_IMAGE,
     jsonLd: {
       '@context': 'https://schema.org',
       '@graph': graph,

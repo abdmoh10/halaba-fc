@@ -67,7 +67,7 @@ export default defineConfig(() => {
         workbox: {
           cleanupOutdatedCaches: true,
           maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
-          globPatterns: ['index.html', 'offline.html', 'manifest.webmanifest', 'favicon.png', 'apple-touch-icon.png', 'icon.svg', 'pwa-*.png', 'data/club-static.json', 'assets/index-*.{js,css}', 'assets/vendor-react-*.js', 'images/halaba-crest-260.webp', 'images/halaba_stadium_hero_mobile.webp'],
+          globPatterns: ['index.html', 'offline.html', 'manifest.webmanifest', 'favicon.png', 'apple-touch-icon.png', 'icon.svg', 'pwa-*.png', 'data/club-static.json', 'assets/index-*.{js,css}', 'assets/vendor-react-*.js', 'images/halaba-crest-260.webp', 'images/halaba_stadium_hero_mobile.webp', 'assets/aistudio/Halaba_stadium_7099f5cf.jpeg'],
           globIgnores: ['**/*-legacy-*.js', '**/polyfills-legacy-*.js', '**/HalabaCityFC*.apk', '**/ota/**'],
           navigateFallbackDenylist: [/^\/api/, /\/sitemap\.xml$/i, /\/robots\.txt$/i],
           runtimeCaching: [
@@ -193,6 +193,14 @@ export default defineConfig(() => {
       }),
     ],
     optimizeDeps: {
+      noDiscovery: true,
+      needsInterop: [
+        'react',
+        'react-dom',
+        'react-dom/client',
+        'react/jsx-runtime',
+        'react/jsx-dev-runtime',
+      ],
       include: [
         'react',
         'react-dom',

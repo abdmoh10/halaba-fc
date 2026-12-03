@@ -10,6 +10,7 @@ import { OfflineInterruptedOverlay } from './components/pwa/OfflineInterruptedOv
 import { AppStartupLoader } from './components/AppStartupLoader';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { PageFallbackLoader } from './components/PageFallbackLoader';
+import { AppStoreInstallCard } from './components/pwa/AppStoreInstallCard';
 
 function lazyWithRetry<T extends React.ComponentType<any>>(
   factory: () => Promise<{ default: T }>
@@ -40,7 +41,6 @@ const ArticleModal = lazyWithRetry(() => import('./components/ArticleModal').the
 const ClubDossierModal = lazyWithRetry(() => import('./components/ClubDossierModal').then((m) => ({ default: m.ClubDossierModal })));
 const DonationModal = lazyWithRetry(() => import('./components/DonationModal').then((m) => ({ default: m.DonationModal })));
 const JerseyCheckoutModal = lazyWithRetry(() => import('./components/JerseyCheckoutModal').then((m) => ({ default: m.JerseyCheckoutModal })));
-const AppStoreInstallCard = lazyWithRetry(() => import('./components/pwa/AppStoreInstallCard').then((m) => ({ default: m.default || m.AppStoreInstallCard })));
 
 const MainApp: React.FC = () => {
   const {

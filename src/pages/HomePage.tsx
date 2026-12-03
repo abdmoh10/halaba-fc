@@ -1,4 +1,4 @@
-import React, { useState, lazy, Suspense } from 'react';
+import React, { useState } from 'react';
 import { useClub } from '../context/ClubContext';
 import { HalabaCrest } from '../components/HalabaCrest';
 import { EthiopianClubLogo } from '../components/EthiopianClubLogo';
@@ -17,12 +17,7 @@ import {
 } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { SponsorAutoSlider } from '../components/SponsorAutoSlider';
-
-const AppStoreInstallCard = lazy(() =>
-  import('../components/pwa/AppStoreInstallCard').then((m) => ({
-    default: m.default || m.AppStoreInstallCard,
-  }))
-);
+import { AppStoreInstallCard } from '../components/pwa/AppStoreInstallCard';
 import {
   getLocalizedTeamName,
   getLocalizedVenue,
@@ -119,11 +114,12 @@ export const HomePage: React.FC<HomePageProps> = ({
     <div className="space-y-16 pb-16">
       {/* 1. Hero Section */}
       <section className="relative min-h-[580px] sm:min-h-[660px] flex items-center justify-center overflow-hidden border-b border-red-950/40 bg-neutral-950">
-        {/* Responsive Preloaded Hero Stadium Image + Gradient Overlay */}
+        {/* Preloaded Hero Stadium Image + Existing Darker Gradient Overlay */}
         <picture className="absolute inset-0 w-full h-full pointer-events-none z-0" aria-hidden="true">
           <source media="(max-width: 767px)" srcSet="./images/halaba_stadium_hero_mobile.webp" type="image/webp" />
+          <source srcSet="./images/halaba_stadium_hero.webp" type="image/webp" />
           <img
-            src="./images/halaba_stadium_hero.webp"
+            src="./images/halaba_stadium_hero.jpg"
             alt=""
             width={1280}
             height={720}
@@ -837,9 +833,7 @@ export const HomePage: React.FC<HomePageProps> = ({
               </p>
             </div>
 
-            <Suspense fallback={null}>
-              <AppStoreInstallCard mode="embedded" />
-            </Suspense>
+            <AppStoreInstallCard mode="embedded" />
           </div>
         </section>
       )}

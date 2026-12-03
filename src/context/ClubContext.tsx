@@ -499,7 +499,7 @@ export function normalizeStandingsScopeRows(
 
 const STORAGE_KEYS = {
   LANG: 'halaba_lang',
-  CLUB: 'halaba_club_info_epl_26_27',
+  CLUB: 'halaba_club_info_epl_26_27_v2',
   MATCHES: 'halaba_matches_epl_2026_27_v21',
   STANDINGS: 'halaba_official_epl_standings_v28_all18_rd7',
   NEWS: 'halaba_news_epl_2026_27',

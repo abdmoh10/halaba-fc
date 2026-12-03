@@ -214,19 +214,33 @@ async function runTests() {
   const staticSitemap = fs.readFileSync(path.resolve('public/sitemap.xml'), 'utf8');
 
   check(
-    indexHtml.includes('<meta name="robots" content="index, follow') &&
+    indexHtml.includes('<title>Halaba City FC (Halaba Ketema) | Official Website — ሀላባ ከተማ እግርኳስ ክለብ</title>') &&
+      indexHtml.includes('<meta name="robots" content="index, follow') &&
       indexHtml.includes('<link rel="canonical" href="https://halabacitysc.com/"') &&
+      indexHtml.includes('https://halabacitysc.com/images/halaba_stadium_hero.webp') &&
+      indexHtml.includes('"Halaba City FC Official Website"') &&
+      indexHtml.includes('"Alaba Ketema"') &&
+      indexHtml.includes('"Central Ethiopia Region"') &&
+      indexHtml.includes('"0465560886 / 0979949740"') &&
+      indexHtml.includes('"info@halabacitysc.com"') &&
+      indexHtml.includes('"https://www.facebook.com/halabasportt/"') &&
       indexHtml.includes('SportsTeam') &&
       indexHtml.includes('ሀላባ ከተማ እግርኳስ ክለብ'),
-    'index.html contains robots, canonical, Amharic keywords, and SportsTeam JSON-LD'
+    'index.html contains exact title, canonical, hero OG/Twitter image, Amharic keywords, and @graph WebSite + SportsTeam JSON-LD'
   );
 
   check(
     robotsTxt.includes('Allow: /') &&
       robotsTxt.includes('Disallow: /admin') &&
       robotsTxt.includes('Disallow: /api/') &&
+      robotsTxt.includes('User-agent: Googlebot') &&
+      robotsTxt.includes('User-agent: GPTBot') &&
+      robotsTxt.includes('User-agent: OAI-SearchBot') &&
+      robotsTxt.includes('User-agent: Google-Extended') &&
+      robotsTxt.includes('User-agent: PerplexityBot') &&
+      robotsTxt.includes('User-agent: ClaudeBot') &&
       robotsTxt.includes('Sitemap: https://halabacitysc.com/sitemap.xml'),
-    'public/robots.txt blocks /admin and JSON /api/ while advertising sitemap.xml'
+    'public/robots.txt explicitly allows search & AI discovery bots, protects /admin & /api/, and advertises sitemap.xml'
   );
 
   check(
@@ -335,10 +349,12 @@ async function runTests() {
   check(
     navbarSrc.includes('href={getPageHref(item.id)}') &&
       footerSrc.includes("href={getPageHref('standings')}") &&
+      footerSrc.includes('href="https://www.facebook.com/halabasportt/"') &&
+      footerSrc.includes('rel="me noopener noreferrer"') &&
       homePageSrc.includes("href={getPageHref('fixtures')}") &&
       clubContextSrc.includes('history.pushState(') &&
       clubContextSrc.includes('applyPageSeoMetadata('),
-    'Navbar, Footer, HomePage use crawlable <a href> links and ClubContext uses clean pushState + dynamic SEO metadata'
+    'Navbar, Footer, HomePage use crawlable <a href> links, bidirectional Facebook rel="me" verification, clean pushState, and dynamic SEO metadata'
   );
 
   console.log(`\nSUMMARY: ${passed} / ${total} SEO checks PASSED.\n`);
