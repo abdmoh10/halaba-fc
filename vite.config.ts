@@ -193,10 +193,23 @@ export default defineConfig(() => {
       }),
     ],
     optimizeDeps: {
-      include: ['react', 'react-dom', 'react/jsx-runtime', 'firebase/app', 'firebase/firestore', 'firebase/auth'],
+      include: [
+        'react',
+        'react-dom',
+        'react-dom/client',
+        'react/jsx-runtime',
+        'react/jsx-dev-runtime',
+        'firebase/app',
+        'firebase/firestore',
+        'firebase/auth',
+        'lucide-react',
+        'qrcode.react',
+        'html-to-image',
+        '@capgo/capacitor-updater',
+      ],
     },
     resolve: {
-      dedupe: ['react', 'react-dom'],
+      dedupe: ['react', 'react-dom', 'react/jsx-runtime', 'react/jsx-dev-runtime'],
       alias: {
         '@': fileURLToPath(new URL('./src', import.meta.url)),
       },

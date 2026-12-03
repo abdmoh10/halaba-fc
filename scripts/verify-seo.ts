@@ -237,8 +237,10 @@ async function runTests() {
 
   check(
     staticSitemap.includes('https://halabacitysc.com/standings') &&
-      !staticSitemap.includes('/admin'),
-    'public/sitemap.xml lists public club routes and excludes /admin'
+      !staticSitemap.includes('/admin') &&
+      !staticSitemap.includes('<image:title>') &&
+      !staticSitemap.includes('<image:caption>'),
+    'public/sitemap.xml lists public club routes, excludes /admin, and omits deprecated image tags'
   );
 
   // 2. Clean route resolution
@@ -296,8 +298,11 @@ async function runTests() {
       sitemapRes.headers.get('Content-Type')?.includes('application/xml') === true &&
       sitemapBody.includes('<lastmod>2026-12-03</lastmod>') &&
       sitemapBody.includes('https://halabacitysc.com/fixtures') &&
+      sitemapBody.includes('<image:loc>https://halabacitysc.com/pwa-512x512.png</image:loc>') &&
+      !sitemapBody.includes('<image:title>') &&
+      !sitemapBody.includes('<image:caption>') &&
       !sitemapBody.includes('/admin'),
-    'functions/sitemap.xml.ts generates fresh D1-backed XML sitemap without /admin'
+    'functions/sitemap.xml.ts generates valid Google-compliant XML sitemap without /admin or deprecated <image:title>'
   );
 
   // 5. Middleware pass-through & resilience when DB throws

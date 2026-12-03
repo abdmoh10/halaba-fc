@@ -986,13 +986,15 @@ export async function generateDynamicSitemapXml(db: D1Database | null): Promise<
   const urlBlocks = PUBLIC_SEO_ROUTES.map((item) => {
     const loc = `${CANONICAL_ORIGIN}${item.path}`;
     const lastmod = routeLastMod[item.route] || todayIso;
+    const productImg = snapshot.products[0]?.imageUrl;
+    const newsImg = snapshot.news[0]?.imageUrl;
     const imageBlock =
       item.route === 'home'
-        ? `\n    <image:image>\n      <image:loc>${DEFAULT_SITE_LOGO}</image:loc>\n      <image:title>HALABA City FC (ሀላባ ከተማ እግርኳስ ክለብ) Crest</image:loc>\n    </image:image>\n    <image:image>\n      <image:loc>${DEFAULT_HERO_IMAGE}</image:loc>\n      <image:title>Halaba Stadium — Home of HALABA City FC (Berberewochu)</image:loc>\n    </image:image>`
-        : item.route === 'shop' && snapshot.products[0]?.imageUrl
-          ? `\n    <image:image>\n      <image:loc>${escapeHtml(snapshot.products[0].imageUrl)}</image:loc>\n      <image:title>${escapeHtml(snapshot.products[0].nameEn)}</image:title>\n    </image:image>`
-          : item.route === 'news' && snapshot.news[0]?.imageUrl
-            ? `\n    <image:image>\n      <image:loc>${escapeHtml(snapshot.news[0].imageUrl)}</image:loc>\n      <image:title>${escapeHtml(snapshot.news[0].titleEn)}</image:title>\n    </image:image>`
+        ? `\n    <image:image>\n      <image:loc>${DEFAULT_SITE_LOGO}</image:loc>\n    </image:image>\n    <image:image>\n      <image:loc>${DEFAULT_HERO_IMAGE}</image:loc>\n    </image:image>`
+        : item.route === 'shop' && productImg && productImg !== DEFAULT_SITE_LOGO
+          ? `\n    <image:image>\n      <image:loc>${escapeHtml(productImg)}</image:loc>\n    </image:image>`
+          : item.route === 'news' && newsImg && newsImg !== DEFAULT_SITE_LOGO
+            ? `\n    <image:image>\n      <image:loc>${escapeHtml(newsImg)}</image:loc>\n    </image:image>`
             : '';
 
     return `  <url>\n    <loc>${escapeHtml(loc)}</loc>\n    <lastmod>${escapeHtml(lastmod)}</lastmod>\n    <changefreq>${item.changefreq}</changefreq>\n    <priority>${item.priority}</priority>${imageBlock}\n  </url>`;
